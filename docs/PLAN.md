@@ -580,6 +580,67 @@ product hardening, not agent concepts. Kept as a habit: run the evals after ever
      agent CHOOSE from that list with the household's taste instead of inventing titles. Concept: GROUNDING BY
      RETRIEVAL vs generate-then-verify. FIRST check the Streaming Availability API's filter/genre search and the
      plan's quota (believed to exist; not verified).
+6. **[NOTED 2026-11-09, to decide later] A web front end next to the Telegram bot.** Seam: graph.chat_turn(line,
+   thread) -> (answer, thread), the same function the bot uses; nothing on the agent side changes.
+   Shape: browser -> a small web API on the PC (Starlette + uvicorn, already installed via a2a-sdk) -> chat_turn.
+   One HTML page: text box, mic button, answer area.
+   What it adds over Telegram: (a) a question's options as BUTTONS (graph.open_question(thread) already returns them;
+   a tap sends "2", pick_option matches it by code, still 0 model calls); (b) LIVE PROGRESS for 40-50 s plays
+   (server-sent events: searching... opening Netflix... picking profile...), Telegram only shows "typing...";
+   (c) views of your own data: likes/dislikes, watch history, household sharing, suggestions as cards with Play.
+   Decisions first: (1) IDENTITY: today everyone acts as the PC's .login.json; a shared page has the same gap. Proper
+   fix = per-person PKCE login in the browser + per-server tokens for that person (= C2, needs Keycloak >= 26.2).
+   (2) REACH: home Wi-Fi = the PC's address; outside = Tailscale HTTPS name (browsers allow the mic only on HTTPS,
+   Keycloak login needs it too). (3) VOICE: browser speech-to-text (free, weak on iPhone Safari) or record audio ->
+   Groq Whisper (as the bot's groq_transcribe; works everywhere).
+   Watch: one TV action at a time (device-mcp BUSY); requests take seconds (run them off the request handler);
+   never expose the API to the internet before per-person login.
+   Suggested first version: home use, Gaurav only, text + mic (Groq Whisper), options as buttons, live progress,
+   alongside the bot; per-person login as step two. Concepts: streaming an agent's progress to a person;
+   human-in-the-loop questions as structured choices instead of free text (the rest is web basics).
+7. **[NOTED 2026-11-09, to decide later] More framework under the agents?** LangGraph is ALREADY the outer layer
+   (graph.py: nodes, checkpoints, --resume, interrupt(), the history reducer). Hand-written, below it: the agent loop
+   (engine.Agent._loop), the MCP client (McpToolbox), the team's "agent as a tool" bridges (team.py).
+   Anything replacing them must keep, via its hooks/middleware: the provenance guard (play only a searched id), the
+   blocks on repeated failed calls and repeated actions, the hidden idempotency_key filled from REQUEST_ID, one Keycloak
+   token per server + only offered tools shown (offer/hide), recovery from Groq tool_use_failed, our spans and the
+   eval trace list. A framework's MCP adapter usually will not do per-server tokens our way (Phase 4 skipped
+   LangGraph's adapter on purpose).
+   - A (the one that teaches something new): each AGENT as a LangGraph graph (model node <-> tools node, a guard node
+     before tools run) instead of engine.Agent._loop. Fixes a real gap: today a crash INSIDE an agent restarts it from
+     its first model call (why agent nodes are not retried); as a subgraph every model/tool step is checkpointed and a
+     resume continues mid-agent. Concepts: durability inside an agent, subgraphs, where guards live. Cost: the biggest
+     change (the heart of engine.py).
+   - B (cheap): a framework agent as a new BASELINE in baselines/ (OpenAI Agents SDK or Pydantic AI: both speak MCP and
+     reach Groq through its OpenAI-compatible API; check current versions first), run on the same 16 eval cases:
+     passes + model calls. Case 16 (injection) shows what our provenance guard does that a framework does not by
+     default. Concept: what a framework gives and hides, measured. Nothing else changes.
+   - Not advised: replacing the whole app with a framework (CrewAI, AutoGen...): loses the code-decides-policy
+     guarantees (graph 48/48 at 0.4 calls/run) and teaches the framework's words rather than the concepts.
+8. **[NOTED 2026-11-09, to decide later] Subscriptions + budget, with reminders.** Track each person's streaming
+   subscriptions across platforms and a monthly budget, and be told without asking.
+   - A FOURTH MCP server, subscriptions-mcp (same pattern as taste-mcp): Postgres tables subscriptions (service, plan,
+     price, billing cycle, renewal date, payment-method LABEL only) and budgets (monthly limit); row-level security per
+     person; its OWN Keycloak audience subscriptions-mcp (spending is sensitive: the Catalog agent / TV side must never
+     reach it). Separate server, not more taste-mcp tables: different data, different permission. Tools:
+     add_subscription, update_subscription, cancel_subscription, list_subscriptions, set_budget, spending_summary,
+     upcoming_renewals.
+   - Code vs model (the usual rule): ALL money logic is CODE (monthly totals incl. yearly plans / 12, budget left,
+     renewals due, over-budget). The model only understands the words ("add Netflix premium, 649 a month, renews on
+     the 5th" -> add_subscription): a new skill file skills/subscriptions.md + a router rule ("subscription",
+     "budget", "how much am I spending").
+   - NEW CONCEPT, a PROACTIVE agent: a scheduled daily check (code, 0 model calls) runs upcoming_renewals + the budget
+     check and messages the person on Telegram only when there is news ("Prime renews in 3 days: Rs 1,499"; "Rs 1,150
+     of your Rs 1,000 budget this month"). The bot can already SEND (it knows the chat id), not only reply.
+   - The real limit, DATA IN: Netflix / Prime have no billing API. Start with the person telling it (text or voice via
+     the bot). Later, maybe: parse billing emails from Gmail (automatic, but inbox access + text written by others =
+     an injection surface again).
+   - Tie-in: taste-mcp's watch_history x subscriptions = cost per use ("paid for X this month, watched nothing on it;
+     Netflix had 14 plays"). Only playable services (Netflix, Prime, YouTube) appear in the history today.
+   - Scope: mostly a product feature (CRUD + arithmetic + reminders); agent concepts = proactive / scheduled agents
+     and a new least-privilege server for sensitive data. Rough size: 2-3 sessions (server + schema, skill file,
+     router rule, the daily check in the bot, tests). Per-person identity (C2) matters here too: until then the bot
+     acts as whoever is logged in on the PC.
 
 ## Cloud + home plan (parked 2026-10-25)
 Shape: everything except device-mcp in the cloud; device-mcp on an always-on box at home (webOS + Wake-on-LAN need

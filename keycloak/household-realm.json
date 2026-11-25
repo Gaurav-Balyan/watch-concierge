@@ -119,6 +119,27 @@
                 "include.in.token.scope": "true",
                 "display.on.consent.screen": "false"
             }
+        },
+        {
+            "name": "discovery-agent",
+            "protocol": "openid-connect",
+            "attributes": {
+                "include.in.token.scope": "true",
+                "display.on.consent.screen": "false"
+            },
+            "protocolMappers": [
+                {
+                    "name": "audience discovery-agent",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-audience-mapper",
+                    "config": {
+                        "included.custom.audience": "discovery-agent",
+                        "access.token.claim": "true",
+                        "id.token.claim": "false",
+                        "introspection.token.claim": "true"
+                    }
+                }
+            ]
         }
     ],
     "clients": [
@@ -144,6 +165,21 @@
                 "basic",
                 "profile"
             ]
+        },
+        {
+            "clientId": "concierge-agent",
+            "name": "Watch Concierge agent (service identity for A2A calls to Agent B)",
+            "publicClient": false,
+            "secret": "concierge-agent-dev-secret",
+            "serviceAccountsEnabled": true,
+            "standardFlowEnabled": false,
+            "implicitFlowEnabled": false,
+            "directAccessGrantsEnabled": false,
+            "defaultClientScopes": [
+                "basic",
+                "discovery-agent"
+            ],
+            "optionalClientScopes": []
         }
     ],
     "users": [
