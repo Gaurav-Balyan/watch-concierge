@@ -210,13 +210,9 @@ def test_agent_b_down_is_a_tool_error_the_supervisor_can_explain():
 
 
 # ---------------------------------------------------------------- the flag
+@pytest.mark.legacy_catalog                 # conftest.py empties DISCOVERY_AGENT_URL for this one
 def test_without_the_flag_nothing_calls_agent_b():
-    """DISCOVERY_AGENT_URL empty (today's default): the old catalog path, no A2A call."""
-    saved = config.DISCOVERY_AGENT_URL
-    config.DISCOVERY_AGENT_URL = ""
-    try:
-        from test_routing import FIXED, run
-        _, trace = run("play The Friend 2025", FIXED)
-    finally:
-        config.DISCOVERY_AGENT_URL = saved
+    """DISCOVERY_AGENT_URL empty: the old catalog path, no A2A call (removed in 6d)."""
+    from test_routing import run
+    _, trace = run("play The Friend 2025", {"catalog": "evals/srv_catalog_ok.py", "device": "evals/srv_device_dryrun.py"})
     assert tools(trace) == ["search_title", "play_title"]

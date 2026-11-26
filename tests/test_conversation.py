@@ -220,8 +220,6 @@ def test_chat_an_answer_still_resumes():
 SUGGESTED = f"I could confirm The Friend (2025) on Netflix (content id {FRIEND}). Shall I play it?"
 TURN_1 = [                                                       # "suggest a comedy for me" -> the team
     reply(calls=[("ask_catalog_agent", '{"question": "Where is The Friend (2025) streaming?"}')]),  # supervisor
-    reply(calls=[("search_title", '{"title": "The Friend", "year": "2025"}')]),                    # catalog
-    reply(text='{"matches": [{"title": "The Friend", "year": "2025", "ids": {"netflix": "%s"}}]}' % FRIEND),
     reply(text=SUGGESTED),                                                                          # supervisor
 ]
 
@@ -240,14 +238,14 @@ def test_play_the_first_one_uses_the_conversation():
     play = calls(trace, "play_title")[0]
     assert play["executed"] and '"dry_run"' in play["result"], play       # the id from turn 1's SEARCH counts
     # What the Supervisor's model was SHOWN in turn 2: the earlier words, no tool calls, no tool results.
-    shown = fake.calls[4]["messages"]
+    shown = fake.calls[2]["messages"]       # turn 1 used 2 model calls; the fake Agent B answered the catalog
     assert [m["role"] for m in shown] == ["system", "user", "assistant", "user"], [m["role"] for m in shown]
     assert [m["content"] for m in shown[1:]] == ["suggest a comedy for me", SUGGESTED, "play the first one"]
 
 
 def test_an_id_only_in_the_history_text_is_blocked():
     # The earlier ANSWER names 99999999, but no search returned it: memory TEXT is not provenance.
-    fake = RecordingGroq(TURN_1[:3] + [reply(text="Try The Friend (2025), content id 99999999.")] + turn_2("99999999"))
+    fake = RecordingGroq(TURN_1[:1] + [reply(text="Try The Friend (2025), content id 99999999.")] + turn_2("99999999"))
     c = Conversation(model=lambda: fake)
     c.say("suggest a comedy for me")
     _, trace = c.say("play the first one")

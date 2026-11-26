@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import httpx
+import pytest
 
 from common import config
 from concierge import engine as agent
@@ -39,7 +40,11 @@ from concierge import remote
 from concierge import team
 from servers.catalog_agent import server as catalog_agent_server
 from test_agent_recovery import reply
-from test_multi_agent import FAKE_SERVERS, FRIEND_ID, HAPPY, RecordingGroq
+from test_multi_agent import FRIEND_ID, RecordingGroq
+from test_multi_agent import HAPPY_LEGACY as HAPPY, LEGACY_SERVERS as FAKE_SERVERS
+
+# The remote CATALOG agent (servers/catalog_agent): replaced by Agent B in Phase 6, removed in 6d.
+pytestmark = pytest.mark.legacy_catalog
 
 URL = "http://catalog-agent.test"           # never resolved: requests go to the in-process app
 

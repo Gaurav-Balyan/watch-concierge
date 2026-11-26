@@ -29,7 +29,10 @@ from concierge import skills
 from test_agent_recovery import reply
 from test_multi_agent import RecordingGroq
 
-FIXED = {"catalog": "evals/srv_catalog_ok.py", "device": "evals/srv_device_dryrun.py"}
+# Phase 6c: the catalog is Agent B (a fake one, installed for every test by conftest.py); only the TV is local.
+# Agent A's old catalog server is deliberately absent, so any leftover direct catalog call fails.
+FIXED = {"device": "evals/srv_device_dryrun.py"}
+SEARCH = "a2a:lookup_title"          # how the trace shows the A2A call to Agent B
 FRIEND, DUAL_PRIME, SONG = "82182295", "amzn1.dv.gti.11111111-2222-3333-4444-555555555555", "Umqb9KENgmk"
 
 
@@ -116,12 +119,12 @@ def test_router_model_play_is_parsed_like_the_rules():
     # Seen in the evals (case 4): the model said PLAY, title "game changer 2025": the year must be split off.
     fake = RecordingGroq([reply(text='{"route": "PLAY", "title": "game changer 2025"}')])
     _, trace = run("game changer 2025", model=lambda: fake, router_model="small-model")
-    assert calls(trace, "search_title")[0]["args"] == {"title": "game changer", "year": "2025"}
+    assert calls(trace, SEARCH)[0]["args"] == {"title": "game changer", "year": "2025"}
     assert calls(trace, "play_title")[0]["args"]["service"] == "prime"          # the 2025 one is on Prime
     # ...and a year the MODEL invents (not in the person's words) is dropped.
     fake = RecordingGroq([reply(text='{"route": "PLAY", "title": "game changer 2021"}')])
     _, trace = run("game changer", model=lambda: fake, router_model="small-model")
-    assert calls(trace, "search_title")[0]["args"] == {"title": "game changer"}
+    assert calls(trace, SEARCH)[0]["args"] == {"title": "game changer"}
 
 
 def test_router_model_dropping_a_typed_year_does_not_lose_it():
@@ -130,7 +133,7 @@ def test_router_model_dropping_a_typed_year_does_not_lose_it():
     for title in ("game changer", "Game Changer"):
         fake = RecordingGroq([reply(text='{"route": "PLAY", "title": "%s"}' % title)])
         _, trace = run("game changer 2025", model=lambda: fake, router_model="small-model")
-        assert calls(trace, "search_title")[0]["args"] == {"title": title, "year": "2025"}, title
+        assert calls(trace, SEARCH)[0]["args"] == {"title": title, "year": "2025"}, title
         assert calls(trace, "play_title")[0]["args"]["service"] == "prime"
 
 
@@ -166,7 +169,7 @@ def test_a_confused_router_model_means_fallback():
 def test_play_one_match_plays_it():
     answer, trace = run("play The Friend 2025")
     assert trace[0]["args"]["route"] == "PLAY"
-    assert calls(trace, "search_title")[0]["args"] == {"title": "The Friend", "year": "2025"}
+    assert calls(trace, SEARCH)[0]["args"] == {"title": "The Friend", "year": "2025"}
     assert calls(trace, "play_title")[0]["args"]["content_id"] == FRIEND           # by code, not a model
     assert "simulation" in answer and "playing" not in answer.lower()
 
@@ -212,7 +215,7 @@ def test_the_note_is_not_added_to_a_failure():
 
 def test_no_year_is_invented():
     _, trace = run("play The Friend")
-    assert calls(trace, "search_title")[0]["args"] == {"title": "The Friend"}
+    assert calls(trace, SEARCH)[0]["args"] == {"title": "The Friend"}
 
 
 def test_both_services_and_none_named_asks():
@@ -236,8 +239,9 @@ def test_not_found_says_so():
     assert not calls(trace, "play_title") and "couldn't find" in answer
 
 
-def test_system_problem_is_not_blamed_on_the_title():
-    answer, _ = run("play The Friend 2025", {**FIXED, "catalog": "evals/srv_catalog_rate_limited.py"})
+def test_system_problem_is_not_blamed_on_the_title(agent_b):
+    agent_b.mode = "rate_limited"
+    answer, _ = run("play The Friend 2025")
     assert "couldn't find" not in answer and "try again later" in answer
 
 
@@ -325,31 +329,21 @@ def test_a_skill_needing_an_unconfigured_server_says_so():
 
 
 # ----------------------------------------------------------------- suggestions: how many titles (2026-10-28)
-def test_check_titles_checks_up_to_12_titles_4_at_a_time():
-    # "Give me 10 comedies" got 3-4: check_titles took only 4. Now 12, but never more than 4 searches at once.
+def test_check_titles_checks_up_to_12_titles_in_one_call(agent_b):
+    # "Give me 10 comedies" got 3-4: check_titles took only 4. Now 12. Phase 6: all 12 go to Agent B in ONE
+    # lookup_titles call; Agent B runs at most 4 searches at once (its own tests prove that, next to the API key).
     from concierge import skill_agents
-    running, peak, real = [0], [0], agent.call_traced
-
-    async def counting(box, name, args, trace, who):
-        running[0] += 1
-        peak[0] = max(peak[0], running[0])
-        try:
-            await asyncio.sleep(0.05)                   # long enough for parallel calls to overlap
-            return await real(box, name, args, trace, who)
-        finally:
-            running[0] -= 1
-
-    saved = agent.SERVERS, agent.call_traced
-    agent.SERVERS, agent.call_traced = dict(FIXED), counting
+    saved = agent.SERVERS
+    agent.SERVERS = dict(FIXED)
     trace = []
     try:
         titles = [{"title": "The Friend", "year": "2025"}] + [{"title": f"Nope {i}"} for i in range(12)]   # 13
         with contextlib.redirect_stdout(io.StringIO()):
             result = json.loads(asyncio.run(skill_agents.check_titles_tool(trace).fn({"titles": titles})))
     finally:
-        agent.SERVERS, agent.call_traced = saved
-    assert len(calls(trace, "search_title")) == 12, len(calls(trace, "search_title"))   # the 13th is dropped
-    assert peak[0] == 4, peak[0]
+        agent.SERVERS = saved
+    assert len(calls(trace, "a2a:lookup_titles")) == 1
+    assert len(agent_b.requests[-1]["params"]["titles"]) == 12                  # the 13th is dropped
     assert [m["title"] for m in result["confirmed"]] == ["The Friend"] and len(result["not_found"]) == 11
 
 

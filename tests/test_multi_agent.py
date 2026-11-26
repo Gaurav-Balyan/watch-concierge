@@ -23,6 +23,8 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -34,7 +36,9 @@ from concierge import recorder, skill_agents
 from test_agent_recovery import reply
 from test_auth import Skip
 
-FAKE_SERVERS = {"catalog": "evals/srv_catalog_ok.py", "device": "evals/srv_device_dryrun.py"}
+# Phase 6: the catalog is Agent B (conftest.py puts a fake one behind every test), so the team gets only the TV.
+FAKE_SERVERS = {"device": "evals/srv_device_dryrun.py"}
+LEGACY_SERVERS = {"catalog": "evals/srv_catalog_ok.py", "device": "evals/srv_device_dryrun.py"}   # until 6d
 FRIEND_ID = "82182295"    # evals/fixtures.py
 RUN = uuid.uuid4().hex[:8]   # unique marker for rows written by this test run
 
@@ -66,7 +70,13 @@ def run_offline(script, request="play The Friend 2025", servers=None):
     return answer, trace, fake
 
 
-HAPPY = [
+HAPPY = [                      # Phase 6: ask_catalog_agent is Agent B's discover; no Catalog-agent model turns
+    reply(calls=[("ask_catalog_agent", '{"question": "Where is The Friend (2025) streaming?"}')]),  # supervisor
+    reply(calls=[("play_title", '{"service": "netflix", "content_id": "%s", "title": "The Friend"}' % FRIEND_ID)]),
+    reply(text="Simulated: The Friend on Netflix."),                                                 # supervisor
+]
+
+HAPPY_LEGACY = [               # the in-process Catalog agent (legacy_catalog tests only, until 6d)
     reply(calls=[("ask_catalog_agent", '{"question": "Where is The Friend (2025) streaming?"}')]),  # supervisor
     reply(calls=[("search_title", '{"title": "The Friend", "year": "2025"}')]),                    # catalog
     reply(text='{"matches": [{"title": "The Friend", "year": "2025", "ids": {"netflix": "%s"}}]}' % FRIEND_ID),
@@ -76,29 +86,28 @@ HAPPY = [
 
 
 # ----------------------------------------------------------------- offline
-def test_supervisor_hands_over_and_plays():
+def test_supervisor_hands_over_and_plays(agent_b):
     answer, trace, _ = run_offline(list(HAPPY))
     steps = [(t["agent"], t["tool"]) for t in trace]
-    assert steps == [("catalog", "search_title"), ("supervisor", "ask_catalog_agent"),
+    assert steps == [("supervisor", "a2a:discover"), ("supervisor", "ask_catalog_agent"),
                      ("supervisor", "play_title")], steps
-    assert FRIEND_ID in trace[1]["result"]          # the Catalog agent's answer came back as a tool result
+    assert FRIEND_ID in trace[1]["result"]          # Agent B's validated matches came back as the tool result
+    assert agent_b.requests[-1]["operation"] == "discover"
     assert json.loads(trace[2]["result"])["status"] == "dry_run"
     assert answer.startswith("Simulated")
 
 
 def test_each_model_is_offered_only_its_own_tools():
     _, _, fake = run_offline(list(HAPPY))
-    supervisor_calls = [fake.calls[i] for i in (0, 3, 4)]
-    catalog_calls = [fake.calls[i] for i in (1, 2)]
-    for c in catalog_calls:
-        assert c["tools"] == ["search_title", "search_youtube"], c["tools"]
-    for c in supervisor_calls:
+    assert len(fake.calls) == 3                     # only the Supervisor's model: the catalog is Agent B
+    for c in fake.calls:
         assert "search_title" not in c["tools"] and "ask_catalog_agent" in c["tools"], c["tools"]
 
 
+@pytest.mark.legacy_catalog
 def test_catalog_agent_sees_only_the_question():
     # Separate conversations: the Catalog model gets its own prompt + the question, nothing else.
-    _, _, fake = run_offline(list(HAPPY))
+    _, _, fake = run_offline(list(HAPPY_LEGACY), servers=LEGACY_SERVERS)
     first = fake.calls[1]["messages"]
     assert [m["role"] for m in first] == ["system", "user"]
     assert first[0]["content"] == multi_agent.CATALOG_SYSTEM
@@ -122,13 +131,11 @@ SONG_ID = "Umqb9KENgmk"   # evals/fixtures.py YOUTUBE
 def test_a_song_goes_to_youtube():
     answer, trace, fake = run_offline([
         reply(calls=[("ask_catalog_agent", '{"question": "Find on YouTube: tum hi ho arijit singh"}')]),
-        reply(calls=[("search_youtube", '{"query": "tum hi ho arijit singh"}')]),                  # catalog
-        reply(text='{"youtube": [{"video_id": "%s", "title": "Tum Hi Ho", "channel": "T-Series"}]}' % SONG_ID),
         reply(calls=[("play_title", '{"service": "youtube", "content_id": "%s", "title": "Tum Hi Ho"}' % SONG_ID)]),
         reply(text="Simulated: Tum Hi Ho on YouTube."),
     ], "play tum hi ho by arijit singh on youtube")
     steps = [(t["agent"], t["tool"]) for t in trace]
-    assert steps == [("catalog", "search_youtube"), ("supervisor", "ask_catalog_agent"),
+    assert steps == [("supervisor", "a2a:discover"), ("supervisor", "ask_catalog_agent"),
                      ("supervisor", "play_title")], steps
     assert json.loads(trace[0]["result"])["videos"][0]["video_id"] == SONG_ID
     played = json.loads(trace[2]["result"])
@@ -145,13 +152,14 @@ def test_a_youtube_link_is_not_a_video_id():
     assert is_error and "INVALID_INPUT" in text, text
 
 
+@pytest.mark.legacy_catalog                         # the evals stay on the old catalog until 6d
 def test_eval_runner_scores_a_team_run():
     # The eval runner with --agent team: the SAME case checks score the team's merged trace, and the
     # model calls of BOTH agents are counted (2 Catalog + 3 Supervisor = 5).
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
     import run_evals
     from cases import CASES_BY_ID
-    fake = RecordingGroq(list(HAPPY))
+    fake = RecordingGroq(list(HAPPY_LEGACY))
     saved = agent.AsyncGroq, agent.SERVERS, run_evals.AGENT_KIND
     agent.AsyncGroq, run_evals.AGENT_KIND = (lambda: fake), "team"
     try:
@@ -171,6 +179,10 @@ def test_supervisor_knows_the_youtube_route():
     finally:
         agent.SERVERS = saved
     assert "Find on YouTube:" in system and "service 'youtube'" in system
+
+
+@pytest.mark.legacy_catalog
+def test_catalog_agent_must_call_its_tools():
     assert "search_youtube" in multi_agent.CATALOG_SYSTEM
     # Seen live: with an old catalog-mcp (no search_youtube) the Catalog agent made NO tool call
     # and answered "No YouTube results were found": a claim with nothing behind it.
@@ -264,6 +276,7 @@ def specialist_token_is_refused_at_device(make_agent, mapping, expected_tools, a
         assert "WRONG_AUDIENCE" in refused_because(requested[0][1])     # the TV server says no
 
 
+@pytest.mark.legacy_catalog
 def test_catalog_agents_real_token_is_refused_at_device_mcp():
     from test_catalog_http import catalog_server
     from test_device_http import URL as DEVICE_URL

@@ -22,6 +22,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
@@ -36,7 +38,7 @@ from test_graph import FakeSkillAgent
 from test_routing import FRIEND
 
 ROOT = Path(__file__).resolve().parent.parent
-LIVE = {"catalog": "evals/srv_catalog_ok.py", "device": "evals/srv_device_live.py"}
+LIVE = {"device": "evals/srv_device_live.py"}        # Phase 6: the catalog is (a fake) Agent B, conftest.py
 LAUNCHES = EVAL_STATE / "launches.log"
 
 
@@ -235,6 +237,7 @@ SHOWS = [{"title": "The Friend", "releaseYear": 2025, "streamingOptions": {"in":
     {"service": {"id": "netflix"}, "link": "https://www.netflix.com/title/82182295"}]}}]
 
 
+@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
 def test_transient_errors_are_retried_then_cached():
     api = FakeApi(http_error(503), httpx.ConnectTimeout("slow"), SHOWS)
     with catalog(api):
@@ -243,6 +246,7 @@ def test_transient_errors_are_retried_then_cached():
     assert api.calls == 3 and first == again and first[0].ids == {"netflix": FRIEND}
 
 
+@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
 def test_a_rate_limit_without_a_short_retry_after_is_not_retried():
     api = FakeApi(http_error(429))
     with catalog(api):
@@ -253,6 +257,7 @@ def test_a_rate_limit_without_a_short_retry_after_is_not_retried():
     assert api.calls == 1                     # RapidAPI quotas are monthly: an instant retry only burns quota
 
 
+@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
 def test_breaker_opens_after_repeated_failures_and_fails_fast():
     api = FakeApi(httpx.ConnectError("down"))
     with catalog(api):
@@ -277,6 +282,7 @@ def test_breaker_opens_after_repeated_failures_and_fails_fast():
     assert "CATALOG_UNAVAILABLE" in tool_error and "not a missing title" in tool_error
 
 
+@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
 def test_breaker_half_open_lets_one_call_through():
     now = [1000.0]
     b = resilience.CircuitBreaker("x", Path(tempfile.mkdtemp()) / "b.sqlite", failures=2, reset_after=60,
@@ -304,6 +310,7 @@ def test_breaker_half_open_lets_one_call_through():
     assert asyncio.run(b.call(ok)) == "ok" and b.state()[0] == "closed"
 
 
+@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
 def test_when_the_api_is_down_an_older_cached_answer_is_used():
     api = FakeApi(SHOWS, httpx.ConnectError("down"))
     with catalog(api, CATALOG_CACHE_TTL=0):              # nothing counts as fresh: always ask the API
@@ -313,6 +320,7 @@ def test_when_the_api_is_down_an_older_cached_answer_is_used():
 
 
 # ----------------------------------------------------------------- a server that dies: the node is retried
+@pytest.mark.legacy_catalog       # the play node no longer starts a catalog server (6d: a device-mcp version)
 def test_a_workflow_node_is_retried_when_its_server_died():
     (EVAL_STATE / "flaky_catalog_starts").unlink(missing_ok=True)
     from test_graph import run

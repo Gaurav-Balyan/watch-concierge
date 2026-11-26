@@ -2,8 +2,10 @@
 OpenTelemetry tracing (Phase 3, Step 4): the span tree tells the truth about who did what.
 
 Offline part: a scripted model drives the team over the eval's fake servers; spans are
-kept in memory and checked: one trace, the Catalog agent nested INSIDE the Supervisor's
+kept in memory and checked: one trace, the catalog work nested INSIDE the Supervisor's
 tool call, each model call records which tools it was offered, blocked calls are visible.
+Phase 6: the catalog is Agent B (a fake one, conftest.py): its A2A call is a span inside
+ask_catalog_agent. The old in-process Catalog agent's spans are legacy_catalog tests until 6d.
 HTTP part (needs Keycloak + Postgres): no span attribute ever contains a token; tool
 results stay out of spans unless TRACE_CONTENT=1.
 
@@ -16,6 +18,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -27,7 +31,8 @@ from concierge import team as multi_agent
 from common import tracing
 from test_agent_recovery import reply
 from test_auth import Skip
-from test_multi_agent import FAKE_SERVERS, HAPPY, TASTE_URL, RecordingGroq, temp_login, token_spy
+from test_multi_agent import (FAKE_SERVERS, HAPPY, HAPPY_LEGACY, LEGACY_SERVERS, TASTE_URL, RecordingGroq,
+                              temp_login, token_spy)
 
 MEMORY = InMemorySpanExporter()
 tracing.setup("test", extra_exporter=MEMORY)      # once per process: a global provider
@@ -70,8 +75,20 @@ def test_one_request_is_one_trace():
     assert [r.name for r in roots] == ["agent supervisor"], [r.name for r in roots]
 
 
-def test_specialist_runs_inside_the_supervisors_tool_call():
+def test_agent_b_is_called_inside_the_supervisors_tool_call():
     spans = ours(traced_team(list(HAPPY)))
+    a2a = by_name(spans, "a2a discovery discover")[0]
+    bridge = parent_of(spans, a2a)
+    assert bridge.name == "execute_tool ask_catalog_agent", bridge.name
+    assert parent_of(spans, bridge).name == "agent supervisor"
+    assert not [s for s in spans if s.name in ("agent catalog", "execute_tool search_title")]   # no Catalog agent
+    play = by_name(spans, "execute_tool play_title")[0]
+    assert parent_of(spans, play).name == "agent supervisor"
+
+
+@pytest.mark.legacy_catalog
+def test_specialist_runs_inside_the_supervisors_tool_call():
+    spans = ours(traced_team(list(HAPPY_LEGACY), mapping=LEGACY_SERVERS))
     catalog = by_name(spans, "agent catalog")[0]
     bridge = parent_of(spans, catalog)
     assert bridge.name == "execute_tool ask_catalog_agent", bridge.name
@@ -84,6 +101,16 @@ def test_specialist_runs_inside_the_supervisors_tool_call():
 
 def test_each_model_call_records_who_and_which_tools():
     spans = ours(traced_team(list(HAPPY)))
+    chats = [s for s in spans if s.name.startswith("chat ")]
+    assert len(chats) == 3                          # the Supervisor's only: Agent B's model is not ours
+    for c in chats:
+        who, offered = c.attributes["gen_ai.agent.name"], set(c.attributes["gen_ai.request.tools"])
+        assert who == "supervisor" and "ask_catalog_agent" in offered and "search_title" not in offered
+
+
+@pytest.mark.legacy_catalog
+def test_each_model_call_records_who_and_which_tools_legacy():
+    spans = ours(traced_team(list(HAPPY_LEGACY), mapping=LEGACY_SERVERS))
     chats = [s for s in spans if s.name.startswith("chat ")]
     assert len(chats) == 5
     for c in chats:
@@ -107,6 +134,12 @@ def test_blocked_and_refused_calls_are_visible():
 
 def test_agent_span_says_how_it_ended():
     spans = ours(traced_team(list(HAPPY)))
+    assert by_name(spans, "agent supervisor")[0].attributes["agent.outcome"] == "answered after 3 turns"
+
+
+@pytest.mark.legacy_catalog
+def test_agent_span_says_how_it_ended_legacy():
+    spans = ours(traced_team(list(HAPPY_LEGACY), mapping=LEGACY_SERVERS))
     assert by_name(spans, "agent catalog")[0].attributes["agent.outcome"] == "answered after 2 turns"
     assert by_name(spans, "agent supervisor")[0].attributes["agent.outcome"] == "answered after 3 turns"
 

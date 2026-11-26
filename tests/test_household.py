@@ -195,7 +195,7 @@ def test_taste_agent_cannot_call_the_household_tool_even_if_it_tries():
     assert t["agent"] == "taste" and t["executed"] is False and "Unknown tool" in t["result"]
 
 
-def test_team_supervisor_consensus_check_titles():
+def test_team_supervisor_consensus_check_titles(agent_b):
     question = "Watching: gaurav, mishika. Request: something we would both like"
     titles = json.dumps({"titles": [{"title": "The Friend", "year": "2025"}, {"title": f"Nope {RUN}"}]})
     script = [
@@ -211,9 +211,10 @@ def test_team_supervisor_consensus_check_titles():
                                           {**FAKE_SERVERS, "taste": TASTE_URL})
     steps = [(t["agent"], t["tool"]) for t in trace]
     assert steps[0] == ("consensus", "get_household_taste")
-    assert sorted(steps[1:3]) == [("check_titles", "search_title")] * 2       # in parallel, by CODE
-    assert steps[3:] == [("consensus", "check_titles"), ("supervisor", "ask_consensus_agent")], steps
-    checked = json.loads(trace[3]["result"])
+    assert steps[1] == ("check_titles", "a2a:lookup_titles")                  # both titles, ONE call to Agent B
+    assert [t["title"] for t in agent_b.requests[-1]["params"]["titles"]] == ["The Friend", f"Nope {RUN}"]
+    assert steps[2:] == [("consensus", "check_titles"), ("supervisor", "ask_consensus_agent")], steps
+    checked = json.loads(trace[2]["result"])
     assert [m["title"] for m in checked["confirmed"]] == ["The Friend"] and checked["not_found"] == [f"Nope {RUN}"]
     m = person(json.loads(trace[0]["result"]), "mishika")
     assert m["included"] and f"m-like-{RUN}" in m["likes"]

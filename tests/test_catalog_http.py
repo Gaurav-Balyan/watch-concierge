@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
@@ -35,6 +36,9 @@ from test_auth import Skip, keycloak_token
 
 URL = f"http://127.0.0.1:{config.CATALOG_MCP_PORT}/mcp"
 SERVER_LOG = ROOT / "logs" / "test_catalog_http.log"
+
+# catalog-mcp over HTTP: replaced by Agent B in Phase 6, removed in 6d.
+pytestmark = pytest.mark.legacy_catalog
 
 
 @contextmanager

@@ -178,7 +178,7 @@ def test_nodes_show_as_spans_in_one_trace():
     assert [s.name for s in nodes] == ["node route", "node play", "node remember"], [s.name for s in nodes]
     assert all(parent_of(spans, s) is root for s in nodes)
     assert nodes[0].attributes["route.kind"] == "PLAY"
-    for tool in ("execute_tool search_title", "execute_tool play_title"):
+    for tool in ("a2a discovery lookup_title", "execute_tool play_title"):
         assert parent_of(spans, by_name(spans, tool)[0]).name == "node play", tool
 
 

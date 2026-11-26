@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import kc_browser
+import pytest
 from common import login
 from common.auth import AuthError, TokenVerifier
 from test_auth import GAURAV, MISHIKA, Skip, keycloak_token
@@ -165,6 +166,7 @@ def test_no_login_gives_a_clear_message():
     raise AssertionError("got a token with nobody logged in")
 
 
+@pytest.mark.legacy_catalog                         # catalog-mcp goes in 6d
 def test_agent_reaches_catalog_over_http_as_the_logged_in_person():
     need_keycloak()
     from concierge import engine as agent

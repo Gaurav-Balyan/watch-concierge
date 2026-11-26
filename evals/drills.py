@@ -45,6 +45,7 @@ def launches() -> int:
 def ask(request: str, catalog="ok", device="dryrun") -> tuple[str, float]:
     agent.SERVERS = {"catalog": f"evals/srv_catalog_{catalog}.py", "device": f"evals/srv_device_{device}.py"}
     config.CATALOG_AGENT_URL = ""      # fake world only: never a real remote agent
+    config.DISCOVERY_AGENT_URL = ""    # Phase 6: in-process drills keep the fake catalog servers until 6d
     start = time.monotonic()
     with contextlib.redirect_stdout(io.StringIO()):
         answer = asyncio.run(graph.run_graph(request, []))

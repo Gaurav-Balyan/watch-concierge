@@ -204,6 +204,19 @@ def _ints(value):
     return value
 
 
+SERVICE_ORDER = ("netflix", "prime")     # how options are listed; the wire (a protobuf Struct) keeps no key order
+
+
+def _ordered_ids(data: dict) -> dict:
+    """Each match's ids in SERVICE_ORDER, so "1) ... on Netflix; 2) ... on Prime Video" never depends on the wire."""
+    matches = list(data.get("matches") or [])
+    for item in data.get("items") or []:
+        matches += item.get("matches") or []
+    for m in matches:
+        m["ids"] = {s: m["ids"][s] for s in sorted(m["ids"], key=SERVICE_ORDER.index)}
+    return data
+
+
 def ids_in(data: dict) -> set[tuple[str, str]]:
     """(service, id) pairs in a VALIDATED discovery/1 data object. Only id FIELDS, never titles or text."""
     found = set()
@@ -244,7 +257,7 @@ def _validate(task, operation: str, rid: str) -> Discovered:
     if result["outcome"] != "ok":
         err = result["error"]
         raise DiscoveryFailed(result["outcome"], err["code"], err["message"])
-    data = result["data"]
+    data = _ordered_ids(result["data"])      # the schema already allows only these services
     seen = engine.SEARCHED_IDS.get()
     if seen is not None:
         seen.update(ids_in(data))          # the ONLY place Agent B ids become playable in Agent A
