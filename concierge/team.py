@@ -44,10 +44,11 @@ The Taste and Consensus agents it reaches through bridges are built in concierge
 recorder is concierge.recorder.
 """
 import asyncio
+import json
 import sys
 
 from common import config, login, tracing
-from concierge import engine, recorder, remote, skill_agents
+from concierge import discovery, engine, recorder, remote, skill_agents
 
 CATALOG_SYSTEM = (
     "You are the Catalog agent of a household TV concierge in India. "
@@ -122,6 +123,8 @@ CATALOG_TOOL_EXAMPLE = "e.g. 'Where is The Friend (2025) streaming?'"
 
 
 def ask_catalog_tool(trace: list | None) -> engine.LocalTool:
+    if config.DISCOVERY_AGENT_URL:
+        return discovery_catalog_tool(trace)     # Phase 6: Agent B, contract discovery/1, operation discover
     if config.CATALOG_AGENT_URL:
         return remote_catalog_tool(trace)        # idea 2: the same agent, in its own process, over A2A
     return ask_agent_tool("ask_catalog_agent", "catalog agent", catalog_agent, CATALOG_TOOL_DESCRIPTION,
@@ -154,6 +157,32 @@ def remote_catalog_tool(trace: list | None) -> engine.LocalTool:
                     "properties": {"question": {"type": "string", "description": CATALOG_TOOL_EXAMPLE}},
                     "required": ["question"]},
         fn=ask, owner="catalog-agent (A2A)", read_only=True)
+
+
+def discovery_catalog_tool(trace: list | None) -> engine.LocalTool:
+    """Phase 6: ask_catalog_agent as Agent B's `discover` operation. To the Supervisor's model nothing changes:
+    same name, description and schema. It receives Agent B's VALIDATED matches / videos (with ids) and Agent B's
+    answer as text. Ids become playable only through concierge.discovery's validator, never from that text."""
+
+    async def ask(args: dict) -> str:
+        question = str(args.get("question") or "").strip()
+        if not question:
+            raise ValueError("question is empty")
+        print(f"\n    >>> asking Agent B (discover) over A2A: {question!r}")
+        try:
+            found = await discovery.discover(question, trace, "supervisor")
+        except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed) as e:
+            raise RuntimeError(f"catalog discovery is unavailable right now ({e.code}); try again later") from None
+        print(f"    <<< Agent B: {len(found.data['matches'])} match(es), {len(found.data['videos'])} video(s)")
+        return json.dumps({"answer": found.answer or "", "matches": found.data["matches"],
+                           "videos": found.data["videos"]}, ensure_ascii=False)
+
+    return engine.LocalTool(
+        name="ask_catalog_agent", description=CATALOG_TOOL_DESCRIPTION,
+        parameters={"type": "object",
+                    "properties": {"question": {"type": "string", "description": CATALOG_TOOL_EXAMPLE}},
+                    "required": ["question"]},
+        fn=ask, owner="streaming-discovery-agent (A2A)", read_only=True)
 
 
 def ask_consensus_tool(trace: list | None) -> engine.LocalTool:

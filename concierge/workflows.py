@@ -22,6 +22,8 @@ The graph pauses on it and later plays the option the reply picks (pick_option, 
 import json
 import re
 
+from common import config
+from concierge import discovery
 from concierge import engine
 from concierge import recorder
 
@@ -122,52 +124,76 @@ async def _play(box, service: str, content_id: str, label: str, trace, who: str,
             f"I can't confirm playback: the TV doesn't report it.{note}")
 
 
+LOOKUP_FAILED = ("I couldn't look that up right now: the catalog service had a problem. "
+                 "Please try again later.")
+
+
 async def play_title(params: dict, trace: list | None) -> str | None:
-    """None = 'not mine' (the router should hand the request to the team)."""
+    """None = 'not mine' (the router should hand the request to the team).
+    Phase 6: with DISCOVERY_AGENT_URL set, the search is an A2A call to Agent B (lookup_title, validated by
+    concierge.discovery); otherwise Agent A's own catalog-mcp, as before. The decision is the same code."""
     title, year, wanted = params.get("title"), params.get("year"), params.get("service")
     if not title:
         return None
     who = "workflow:play"
+    if config.DISCOVERY_AGENT_URL:
+        try:
+            matches = await discovery.lookup_title(title, year, trace, who)       # a year ONLY if typed
+        except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed):
+            return LOOKUP_FAILED                    # a SYSTEM problem, never "not found"
+        decision = _decide(matches, title, year, wanted)
+        if not isinstance(decision, tuple):
+            return decision                         # a question or "not found": the TV is not needed
+        async with engine.McpToolbox(_servers("device")) as box:
+            service, content_id, label, note = decision
+            return await _play(box, service, content_id, label, trace, who, note)
     async with engine.McpToolbox(_servers("catalog", "device")) as box:
         args = {"title": title, **({"year": year} if year else {})}          # a year ONLY if typed
         text, is_error = await engine.call_traced(box, "search_title", args, trace, who)
         if is_error:
             # A SYSTEM problem, not the title's fault: say so, and do not say "not found".
-            return ("I couldn't look that up right now: the catalog service had a problem. "
-                    "Please try again later.")
-        matches = json.loads(text).get("matches", [])
-        if not matches:
-            return f"I couldn't find \"{title}\"{f' ({year})' if year else ''} on Netflix or Prime in India."
-        note = ""
-        exact = [m for m in matches if same_title(m["title"], title)]
-        if len(matches) > 1 and len(exact) == 1:
-            # The policy (2026-10-24): exactly ONE result has the title the person asked for ("Lupin"), the
-            # others only contain the words ("LUPIN THE 3rd vs. CAT'S EYE"): play that one, and say what else
-            # was found. Several EXACT matches (Game Changer 2021 and 2025) are still a real question.
-            others = "; ".join(f"{_label(o)} on {' and '.join(SERVICE_NAMES[s] for s in o['ids'])}"
-                               for o in matches if o is not exact[0])
-            note = f" (The search also found: {others}. Say so if you meant one of those.)"
-            matches = exact
-        if len(matches) > 1:
-            ordered = sorted(matches, key=lambda m: not same_title(m["title"], title))   # exact matches first
-            options = "; ".join(f"{_label(m)} on {' and '.join(SERVICE_NAMES[s] for s in m['ids'])}"
-                                for m in ordered)
-            return Ask(f"I found {len(matches)} titles called {title}: {options}. Which one do you mean?",
-                       _options(ordered))
-        m = matches[0]
-        services = list(m["ids"])
-        if wanted:
-            if wanted not in m["ids"]:
-                where = " and ".join(SERVICE_NAMES[s] for s in services)
-                return Ask(f"{_label(m)} is not on {SERVICE_NAMES[wanted]}, it is on {where}. Shall I play it there?",
-                           _options([m]))
-            service = wanted
-        elif len(services) > 1:
-            return Ask(f"{_label(m)} is on both Netflix and Prime Video. Which one would you like?",   # the decided policy
+            return LOOKUP_FAILED
+        decision = _decide(json.loads(text).get("matches", []), title, year, wanted)
+        if not isinstance(decision, tuple):
+            return decision
+        service, content_id, label, note = decision
+        return await _play(box, service, content_id, label, trace, who, note)
+
+
+def _decide(matches: list, title: str, year: str | None, wanted: str | None):
+    """The PLAY policy (code). Returns a sentence, an Ask, or (service, content_id, label, note) to play."""
+    if not matches:
+        return f"I couldn't find \"{title}\"{f' ({year})' if year else ''} on Netflix or Prime in India."
+    note = ""
+    exact = [m for m in matches if same_title(m["title"], title)]
+    if len(matches) > 1 and len(exact) == 1:
+        # The policy (2026-10-24): exactly ONE result has the title the person asked for ("Lupin"), the
+        # others only contain the words ("LUPIN THE 3rd vs. CAT'S EYE"): play that one, and say what else
+        # was found. Several EXACT matches (Game Changer 2021 and 2025) are still a real question.
+        others = "; ".join(f"{_label(o)} on {' and '.join(SERVICE_NAMES[s] for s in o['ids'])}"
+                           for o in matches if o is not exact[0])
+        note = f" (The search also found: {others}. Say so if you meant one of those.)"
+        matches = exact
+    if len(matches) > 1:
+        ordered = sorted(matches, key=lambda m: not same_title(m["title"], title))   # exact matches first
+        options = "; ".join(f"{_label(m)} on {' and '.join(SERVICE_NAMES[s] for s in m['ids'])}"
+                            for m in ordered)
+        return Ask(f"I found {len(matches)} titles called {title}: {options}. Which one do you mean?",
+                   _options(ordered))
+    m = matches[0]
+    services = list(m["ids"])
+    if wanted:
+        if wanted not in m["ids"]:
+            where = " and ".join(SERVICE_NAMES[s] for s in services)
+            return Ask(f"{_label(m)} is not on {SERVICE_NAMES[wanted]}, it is on {where}. Shall I play it there?",
                        _options([m]))
-        else:
-            service = services[0]
-        return await _play(box, service, m["ids"][service], _label(m), trace, who, note)
+        service = wanted
+    elif len(services) > 1:
+        return Ask(f"{_label(m)} is on both Netflix and Prime Video. Which one would you like?",   # the decided policy
+                   _options([m]))
+    else:
+        service = services[0]
+    return service, m["ids"][service], _label(m), note
 
 
 async def play_option(option: dict, trace: list | None) -> str:
@@ -182,16 +208,30 @@ async def play_song(params: dict, trace: list | None) -> str | None:
     if not query:
         return None
     who = "workflow:song"
+    if config.DISCOVERY_AGENT_URL:                  # Phase 6: Agent B over A2A (search_youtube)
+        try:
+            videos = await discovery.search_youtube(query, trace, who)
+        except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed):
+            return YOUTUBE_FAILED
+        if not videos:
+            return f"I couldn't find \"{query}\" on YouTube."
+        async with engine.McpToolbox(_servers("device")) as box:
+            return await _play(box, "youtube", videos[0]["video_id"], _video_label(videos[0]), trace, who)
     async with engine.McpToolbox(_servers("catalog", "device")) as box:
         text, is_error = await engine.call_traced(box, "search_youtube", {"query": query}, trace, who)
         if is_error:
-            return "I couldn't search YouTube right now: the search had a problem. Please try again later."
+            return YOUTUBE_FAILED
         videos = json.loads(text).get("videos", [])
         if not videos:
             return f"I couldn't find \"{query}\" on YouTube."
-        v = videos[0]
-        label = v["title"] + (f" ({v['channel']})" if v.get("channel") else "")
-        return await _play(box, "youtube", v["video_id"], label, trace, who)
+        return await _play(box, "youtube", videos[0]["video_id"], _video_label(videos[0]), trace, who)
+
+
+YOUTUBE_FAILED = "I couldn't search YouTube right now: the search had a problem. Please try again later."
+
+
+def _video_label(v: dict) -> str:
+    return v["title"] + (f" ({v['channel']})" if v.get("channel") else "")
 
 
 async def tv_status(params: dict, trace: list | None) -> str:

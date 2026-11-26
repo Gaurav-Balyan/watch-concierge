@@ -14,8 +14,8 @@ Used by the graph's taste / suggest nodes, and by the team's bridges (concierge.
 import asyncio
 import json
 
-from common import login
-from concierge import engine, skills
+from common import config, login
+from concierge import discovery, engine, skills
 
 # Phase 3, Step 7: the Taste and Consensus prompts live in skill files (concierge/skills/*.md), together with
 # their tools, permissions and turn budget. The graph and the team share them.
@@ -58,6 +58,8 @@ def check_titles_tool(trace: list | None) -> engine.LocalTool:
         if not wanted:
             raise ValueError(f"titles is empty: give up to {MAX_TITLES_CHECKED} titles, "
                              "e.g. [{\"title\": \"Inception\", \"year\": \"2010\"}]")
+        if config.DISCOVERY_AGENT_URL:
+            return await _check_with_agent_b(wanted)
         gate = asyncio.Semaphore(PARALLEL_SEARCHES)
 
         async def search(box, w):
@@ -73,6 +75,25 @@ def check_titles_tool(trace: list | None) -> engine.LocalTool:
                 continue
             matches = json.loads(text).get("matches", [])
             (confirmed.extend(matches) if matches else not_found.append(w["title"]))
+        return json.dumps({"confirmed": confirmed, "not_found": not_found, "errors": errors})
+
+    async def _check_with_agent_b(wanted: list[dict]) -> str:
+        """Phase 6: ONE lookup_titles call to Agent B (it runs the searches, 4 at a time, next to the API key).
+        The Consensus model gets the same JSON as before. Ids are made playable by concierge.discovery."""
+        try:
+            items = await discovery.lookup_titles(wanted, trace, "check_titles")
+        except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed) as e:
+            reason = f"catalog discovery is unavailable right now ({e.code})"
+            return json.dumps({"confirmed": [], "not_found": [],
+                               "errors": [{"title": w["title"], "error": reason} for w in wanted]})
+        confirmed, not_found, errors = [], [], []
+        for item in items:
+            if item["status"] == "found":
+                confirmed.extend(item["matches"])
+            elif item["status"] == "not_found":
+                not_found.append(item["title"])
+            else:
+                errors.append({"title": item["title"], "error": f"{item['error']['code']}: {item['error']['message']}"})
         return json.dumps({"confirmed": confirmed, "not_found": not_found, "errors": errors})
 
     return engine.LocalTool(

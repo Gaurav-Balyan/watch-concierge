@@ -133,6 +133,20 @@ CATALOG_AGENT_PORT = _int("CATALOG_AGENT_PORT", 8004)
 CATALOG_AGENT_URL = os.environ.get("CATALOG_AGENT_URL", "")
 A2A_TIMEOUT = _int("A2A_TIMEOUT", 120)          # seconds for one remote agent task (its model + its searches)
 
+# Phase 6: catalog discovery by Agent B (the Streaming Discovery Agent, its own app) over A2A, contract discovery/1.
+# Empty = the old in-process catalog (until Phase 6 step 6d removes it). Set to http://127.0.0.1:8010 to use Agent B.
+DISCOVERY_AGENT_URL = os.environ.get("DISCOVERY_AGENT_URL", "").rstrip("/")
+# Agent A's SERVICE identity for Agent B (ADR-005): a client-credentials token for audience discovery-agent.
+# Never a person's token. The secret is a dev value from keycloak/household-realm.json; Azure uses a secret store.
+DISCOVERY_CLIENT_ID = os.environ.get("DISCOVERY_CLIENT_ID", "concierge-agent")
+DISCOVERY_CLIENT_SECRET = os.environ.get("DISCOVERY_CLIENT_SECRET", "")
+DISCOVERY_AUDIENCE = "discovery-agent"
+# Seconds Agent A waits for one Agent B task, per operation (contract section 7; measured again in Phase 7).
+DISCOVERY_TIMEOUTS = {"lookup_title": _int("DISCOVERY_TIMEOUT_LOOKUP", 15),
+                      "search_youtube": _int("DISCOVERY_TIMEOUT_LOOKUP", 15),
+                      "lookup_titles": _int("DISCOVERY_TIMEOUT_BATCH", 30),
+                      "discover": _int("DISCOVERY_TIMEOUT_DISCOVER", 45)}
+
 # Telegram bot (python -m concierge.telegram_bot): a chat front end with text AND voice notes, no open port.
 # TELEGRAM_BOT_TOKEN from @BotFather (a secret: keep it in .env only). TELEGRAM_ALLOWED_IDS: the numeric Telegram user
 # ids that may use it, comma-separated; everyone else is IGNORED (the bot prints their id in its window, once).

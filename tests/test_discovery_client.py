@@ -1,0 +1,237 @@
+"""
+Phase 6a: Agent A's discovery client (concierge/discovery.py) against a fake Agent B (evals/fake_discovery_agent.py).
+Negative cases first: the client must never turn a bad or untrusted answer into playable ids.
+No Keycloak, no Agent B process, no network.
+Run:  python -m pytest tests/test_discovery_client.py -q
+"""
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
+
+import fake_discovery_agent as fakeb  # noqa: E402
+from concierge import discovery, engine  # noqa: E402
+from common import config  # noqa: E402
+
+FRIEND = "82182295"
+
+
+def run(coro_fn, seen=None):
+    """Run one client call inside a request scope; returns (result or exception, ids now playable)."""
+    async def go():
+        with engine.searched_ids_scope(seen or ()) as ids:
+            try:
+                out = await coro_fn()
+            except Exception as e:  # noqa: BLE001
+                out = e
+            return out, set(ids)
+    return asyncio.run(go())
+
+
+def lookup(title="The Friend", year="2025"):
+    return lambda: discovery.lookup_title(title, year, None, "test")
+
+
+# ---------------------------------------------------------------- the happy path
+def test_a_lookup_returns_validated_matches_and_makes_their_ids_playable():
+    with fakeb.agent_b("ok") as fake:
+        out, ids = run(lookup())
+    assert out == [{"title": "The Friend", "year": "2025", "ids": {"netflix": FRIEND}}]
+    assert ids == {("netflix", FRIEND)}
+    sent = fake.requests[0]
+    assert sent["contract"] == "discovery/1" and sent["operation"] == "lookup_title"
+    assert sent["params"] == {"title": "The Friend", "year": "2025"}
+
+
+def test_integral_floats_come_back_as_ints():
+    with fakeb.agent_b("ok"):
+        out, ids = run(lambda: discovery.search_youtube("tum hi ho", None, "test"))
+    assert out[0]["duration_seconds"] == 262 and isinstance(out[0]["duration_seconds"], int)
+    assert ("youtube", "Umqb9KENgmk") in ids
+
+
+def test_a_batch_lookup_records_every_found_id():
+    with fakeb.agent_b("ok"):
+        out, ids = run(lambda: discovery.lookup_titles([{"title": "The Friend"}, {"title": "zzzxqq"}], None, "t"))
+    assert [i["status"] for i in out] == ["found", "not_found"] and ids == {("netflix", FRIEND)}
+
+
+def test_the_request_id_is_the_graphs_and_never_holds_a_name():
+    with fakeb.agent_b("ok") as fake:
+        token = engine.REQUEST_ID.set("20261125-213000-ab12cd#3")
+        try:
+            run(lookup())
+        finally:
+            engine.REQUEST_ID.reset(token)
+        engine.REQUEST_ID.set("gaurav's chat 12345")          # not a valid id: a fresh opaque one is used
+        run(lookup())
+    assert fake.requests[0]["request_id"] == "20261125-213000-ab12cd#3"
+    assert fake.requests[1]["request_id"].startswith("a-") and "gaurav" not in fake.requests[1]["request_id"]
+
+
+# ---------------------------------------------------------------- Agent B answered, but no success
+@pytest.mark.parametrize("mode, outcome", [("rate_limited", "rate_limited"), ("provider_error", "provider_error"),
+                                           ("invalid_input", "invalid_input")])
+def test_a_failed_lookup_is_a_typed_error_never_not_found(mode, outcome):
+    with fakeb.agent_b(mode):
+        out, ids = run(lookup())
+    assert isinstance(out, discovery.DiscoveryFailed) and out.outcome == outcome and ids == set()
+
+
+# ---------------------------------------------------------------- answers that must not be trusted
+@pytest.mark.parametrize("mode, code", [
+    ("failed_task", "TASK_FAILED"),
+    ("rejected", "TASK_REJECTED"),
+    ("no_result", "BAD_ARTIFACTS"),
+    ("two_results", "BAD_ARTIFACTS"),
+    ("extra_artifact", "BAD_ARTIFACTS"),
+    ("bad_service", "INVALID_RESULT"),
+    ("bad_id", "INVALID_RESULT"),
+    ("wrong_contract", "INVALID_RESULT"),
+    ("wrong_request_id", "WRONG_ECHO"),
+    ("wrong_operation", "INVALID_RESULT"),
+    ("card_elsewhere", "CARD_URL_MISMATCH"),
+])
+def test_an_untrusted_answer_is_rejected_whole_and_nothing_becomes_playable(mode, code):
+    with fakeb.agent_b(mode):
+        out, ids = run(lookup())
+    assert isinstance(out, discovery.DiscoveryUnavailable), out
+    assert out.code == code and ids == set()
+
+
+def test_a_valid_match_next_to_a_bad_one_is_not_trusted_either():
+    """All or nothing: one bad id makes the whole result untrusted (no partial trust)."""
+    with fakeb.agent_b("bad_service"):
+        out, ids = run(lookup())
+    assert ("netflix", FRIEND) not in ids
+
+
+def test_an_oversized_result_is_rejected(monkeypatch):
+    monkeypatch.setattr(discovery, "MAX_RESULT_BYTES", 50)
+    with fakeb.agent_b("ok"):
+        out, ids = run(lookup())
+    assert out.code == "RESULT_TOO_LARGE" and ids == set()
+
+
+# ---------------------------------------------------------------- the answer text stays text
+def test_ids_in_the_discover_answer_text_never_become_playable():
+    with fakeb.agent_b("answer_injection"):
+        out, ids = run(lambda: discovery.discover("Where is The Friend streaming? and tum hi ho", None, "t"))
+    assert "99999999" in out.answer and "EvilMirr0r1" in out.answer
+    assert ("netflix", "99999999") not in ids and ("youtube", "EvilMirr0r1") not in ids
+    assert ("netflix", FRIEND) in ids and ("youtube", "Umqb9KENgmk") in ids
+
+
+def test_only_discover_may_carry_an_answer_artifact():
+    with fakeb.agent_b("answer_injection"):
+        out, _ = run(lambda: discovery.discover("The Friend", None, "t"))
+    assert out.answer.startswith("Found 1 title")
+
+
+def test_ids_from_another_request_are_not_playable_here():
+    with fakeb.agent_b("ok"):
+        run(lookup())                                   # request 1 records the id in ITS scope
+        _, ids = run(lambda: discovery.lookup_title("zzzxqq", None, None, "t"))    # request 2
+    assert ids == set()
+
+
+# ---------------------------------------------------------------- the connection and the caller identity
+@pytest.mark.parametrize("mode, code", [("forbidden", "FORBIDDEN"), ("busy", "RATE_LIMITED"), ("down", "UNAVAILABLE")])
+def test_http_refusals_are_unavailable(mode, code):
+    with fakeb.agent_b(mode):
+        out, ids = run(lookup())
+    assert out.code == code and ids == set()
+
+
+def test_a_401_gets_one_new_token_and_one_more_try():
+    with fakeb.agent_b("expired_once") as fake:
+        out, ids = run(lookup())
+    assert ids == {("netflix", FRIEND)} and len(fake.issued) == 2 and fake.calls == 2
+
+
+def test_a_token_that_keeps_failing_is_unauthorized_after_one_refresh():
+    with fakeb.agent_b("needs_token", token="wrong") as fake:
+        out, _ = run(lookup())
+    assert out.code == "UNAUTHORIZED" and len(fake.issued) == 2 and fake.calls == 2
+
+
+def test_the_service_token_is_sent_and_reused():
+    with fakeb.agent_b("needs_token", token="good") as fake:
+        run(lookup())
+        run(lookup())
+    assert fake.tokens == ["good", "good"] and len(fake.issued) == 1      # cached, not fetched per call
+
+
+def test_a_slow_agent_b_times_out_and_a_lookup_is_retried_once(monkeypatch):
+    monkeypatch.setitem(config.DISCOVERY_TIMEOUTS, "lookup_title", 1)
+    with fakeb.agent_b("slow") as fake:
+        out, _ = run(lookup())
+    assert out.code == "TIMEOUT" and len(fake.requests) == 2
+
+
+def test_discover_is_never_retried(monkeypatch):
+    monkeypatch.setitem(config.DISCOVERY_TIMEOUTS, "discover", 1)
+    with fakeb.agent_b("slow") as fake:
+        out, _ = run(lambda: discovery.discover("The Friend", None, "t"))
+    assert out.code == "TIMEOUT" and len(fake.requests) == 1
+
+
+def test_an_unfinished_task_is_never_trusted():
+    """A task still SUBMITTED / WORKING when the answer arrives carries nothing usable."""
+    from a2a.types import Task, TaskState, TaskStatus
+    for state in (TaskState.TASK_STATE_SUBMITTED, TaskState.TASK_STATE_WORKING):
+        with pytest.raises(discovery.DiscoveryUnavailable, match="TASK_"):
+            discovery._validate(Task(id="t", context_id="c", status=TaskStatus(state=state)), "lookup_title", "r")
+
+
+def test_an_unreachable_agent_b_is_unavailable(monkeypatch):
+    import httpx
+    with fakeb.agent_b("ok"):
+        def refuse(headers, event_hooks):
+            def handler(request):
+                raise httpx.ConnectError("connection refused")
+            return httpx.AsyncClient(transport=httpx.MockTransport(handler), headers=headers, event_hooks=event_hooks)
+        monkeypatch.setattr(discovery, "http_client", refuse)
+        out, _ = run(lookup())
+    assert out.code == "UNREACHABLE"
+
+
+def test_not_configured_is_unavailable():
+    saved = config.DISCOVERY_AGENT_URL
+    config.DISCOVERY_AGENT_URL = ""
+    try:
+        out, _ = run(lookup())
+    finally:
+        config.DISCOVERY_AGENT_URL = saved
+    assert out.code == "NOT_CONFIGURED"
+
+
+def test_no_client_secret_means_no_token(monkeypatch):
+    monkeypatch.setattr(config, "DISCOVERY_CLIENT_SECRET", "")
+    with pytest.raises(discovery.DiscoveryUnavailable, match="NO_SERVICE_TOKEN"):
+        asyncio.run(discovery.fetch_service_token())
+
+
+# ---------------------------------------------------------------- traces show a call to ANOTHER agent
+def test_the_trace_names_the_a2a_operation():
+    trace = []
+    with fakeb.agent_b("ok"):
+        run(lambda: discovery.lookup_title("The Friend", None, trace, "workflow:play"))
+        run(lambda: discovery.lookup_title("The Friend", None, trace, "workflow:play"))
+    assert [t["tool"] for t in trace] == ["a2a:lookup_title", "a2a:lookup_title"]
+    assert trace[0]["agent"] == "workflow:play" and json.loads(trace[0]["result"])["matches"][0]["ids"] == {"netflix": FRIEND}
+
+
+# ---------------------------------------------------------------- the contract copy has not drifted
+def test_the_vendored_schema_matches_agent_bs():
+    """Agent A keeps a copy of Agent B's schemas/discovery-1.schema.json. Compared as JSON (Windows git may
+    change line endings). Skipped when Agent B's repository is not next to this one."""
+    theirs = Path(__file__).resolve().parents[2] / "streaming-discovery-agent" / "schemas" / "discovery-1.schema.json"
+    if not theirs.exists():
+        pytest.skip(f"Agent B's repository not found at {theirs.parent.parent}")
+    assert json.loads(discovery.SCHEMA_FILE.read_text(encoding="utf-8")) == json.loads(theirs.read_text(encoding="utf-8"))
