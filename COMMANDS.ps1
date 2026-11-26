@@ -13,7 +13,9 @@ conda activate watch-concierge
 # -----------------------------------------------------------------------------------------------------
 .\start-concierge.ps1               # starts Keycloak + Postgres (+ Jaeger if it exists), opens the server windows:
                                     #   device-mcp :8002 (first line: LIVE or DRY RUN), taste-mcp :8003
-                                    #   + Agent B (the catalog) :8010 from ..\streaming-discovery-agent, if not running
+                                    #   and checks that Agent B (the catalog) answers. It does NOT start it:
+                                    #   in a 2nd window: cd ..\streaming-discovery-agent; conda activate discovery-agent;
+                                    #   .\start-discovery-agent.ps1
 python -m common.login --status            # who is logged in, and for how long
 
 
@@ -98,7 +100,7 @@ python -m concierge.team "play The Friend 2025"    # the team only: Supervisor +
 
 
 # -----------------------------------------------------------------------------------------------------
-# 7b. AGENT B (the catalog, Phase 6): its own repo, env and window. start-concierge.ps1 opens it for you.
+# 7b. AGENT B (the catalog, Phase 6): its own repo, env and window; it starts itself (start-discovery-agent.ps1).
 # -----------------------------------------------------------------------------------------------------
 irm http://127.0.0.1:8010/healthz                          # is it up?
 irm http://127.0.0.1:8010/.well-known/agent-card.json      # its Agent Card

@@ -117,14 +117,16 @@ you go a day without using the agent, or for 7 days at most.
 .\start-concierge.ps1
 ```
 It starts both containers (and Jaeger if it exists), waits for Keycloak, opens one window per server and shows
-who is logged in. If Agent B is not running yet, it opens its window too (from `..\streaming-discovery-agent`).
+who is logged in. It checks that Agent B (the catalog) answers, but never starts it: Agent B is a separate app.
+Start it first, in its own window and repo: `cd ..\streaming-discovery-agent`, `conda activate discovery-agent`,
+`.\start-discovery-agent.ps1`.
 The first time, Windows may refuse to run a downloaded script. If so, run this once:
 `Unblock-File .\start-concierge.ps1`, and if needed `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 ### 2.2 Start: by hand (what the script does)
 | Window | Commands (after `cd` + `conda activate watch-concierge`) |
 |---|---|
-| 1 | `docker start keycloak household-db`, wait about 20 s, then Agent B: `cd ..\streaming-discovery-agent`, `conda activate discovery-agent`, `python -m discovery_agent` |
+| 1 | `docker start keycloak household-db`, wait about 20 s, then Agent B in its own repo: `cd ..\streaming-discovery-agent`, `conda activate discovery-agent`, `.\start-discovery-agent.ps1` |
 | 2 | `python -m servers.device.server --http` (its first line says `LIVE` or `DRY RUN`) |
 | 3 | `python -m servers.taste.server --http` |
 | 4 | `python -m common.login --status`, then the agent (below) |

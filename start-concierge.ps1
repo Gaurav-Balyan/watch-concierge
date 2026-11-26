@@ -5,8 +5,9 @@
 # 1. starts the Docker containers keycloak and household-db
 # 2. waits until Keycloak answers
 # 3. opens one PowerShell window per MCP server (device, taste)
-#    + Agent B (the Streaming Discovery Agent, the catalog) in its own window, from the sibling folder
-#      ..\streaming-discovery-agent with its own conda env, when DISCOVERY_AGENT_URL is local and it is not running yet
+#    + checks that Agent B (the Streaming Discovery Agent, the catalog) answers at DISCOVERY_AGENT_URL.
+#      It does NOT start it: Agent B is a separate app (its own repo, env and deployment) and starts itself
+#      (.\start-discovery-agent.ps1 in its repo). Agent A knows only its URL.
 #    + the Telegram bot window, but ONLY when TELEGRAM_BOT_TOKEN is set in .env
 # 4. shows who is logged in
 # Stop: close the server windows, then  docker stop keycloak household-db jaeger
@@ -79,22 +80,18 @@ function Get-Setting($name) {
     }
     return $value
 }
-# Agent B, the catalog (Phase 6): its own app, repo and conda env. Started here only for convenience.
+# Agent B, the catalog (Phase 6): a separate app. Only CHECKED here, never started: wherever it runs (this PC,
+# another window, another cloud), Agent A needs nothing but its URL.
 $agentB = Get-Setting "DISCOVERY_AGENT_URL"
-$agentBDir = Join-Path (Split-Path $root -Parent) "streaming-discovery-agent"
 if (-not $agentB) {
     Write-Host "DISCOVERY_AGENT_URL is not set in .env: every catalog search will say 'try again later'." -ForegroundColor Yellow
 } else {
-    $running = $false
-    try { Invoke-WebRequest "$agentB/healthz" -UseBasicParsing -TimeoutSec 2 | Out-Null; $running = $true } catch { }
-    if ($running) {
-        Write-Host "Agent B is already running at $agentB."
-    } elseif ($agentB -match "^http://127\.0\.0\.1:" -and (Test-Path $agentBDir)) {
-        $command = "`$host.UI.RawUI.WindowTitle = 'discovery-agent (Agent B) :8010'; conda activate discovery-agent; python -m discovery_agent"
-        Start-Process powershell -WorkingDirectory $agentBDir -ArgumentList "-NoExit", "-Command", $command
-        Write-Host "Opened the Agent B window ($agentB, from $agentBDir)."
-    } else {
-        Write-Host "Agent B does not answer at $agentB. Start it in its own repo: python -m discovery_agent" -ForegroundColor Yellow
+    try {
+        Invoke-WebRequest "$agentB/healthz" -UseBasicParsing -TimeoutSec 3 | Out-Null
+        Write-Host "Agent B (the catalog) answers at $agentB."
+    } catch {
+        Write-Host "Agent B (the catalog) does not answer at $agentB: searches will say 'try again later' until it does." -ForegroundColor Yellow
+        Write-Host "Start it where it lives (on this PC: its own repo, .\start-discovery-agent.ps1)." -ForegroundColor Yellow
     }
 }
 
@@ -111,4 +108,4 @@ python -m common.login --status
 Write-Host ""
 Write-Host "Next (in this window):  python -m concierge.graph ""play The Friend 2025""      (all commands: COMMANDS.ps1)"
 Write-Host "Not logged in?          python -m common.login"
-Write-Host "Agent still using stdio? Add the three *_MCP_URL lines to .env (SETUP.md, section 1.3)."
+Write-Host "Agent still using stdio? Add the two *_MCP_URL lines to .env (SETUP.md, section 1.3)."
