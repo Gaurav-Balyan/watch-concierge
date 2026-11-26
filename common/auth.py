@@ -6,7 +6,7 @@ public keys once (the JWKS) and checks every token itself:
 
   1. signature  - signed by the issuer's key, with RS256 only
   2. issuer     - `iss` is exactly our realm
-  3. audience   - `aud` names THIS server (a token for catalog-mcp is useless at device-mcp)
+  3. audience   - `aud` names THIS server (a token for taste-mcp is useless at device-mcp)
   4. expiry     - `exp` is in the future
   5. subject    - `sub` is present (that is "who is asking")
 

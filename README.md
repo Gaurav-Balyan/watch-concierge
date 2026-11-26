@@ -2,7 +2,8 @@
 
 Say what you want to watch, and it opens on the LG TV: a title on Netflix or Prime Video (India), or a song on
 YouTube. It knows who is asking (Keycloak login), uses that person's TV profile and taste, and can suggest
-something for several people. Built phase by phase as a way to learn agentic systems; the full story is in
+something for several people. Where a title streams comes from Agent B, the Streaming Discovery Agent: a separate
+app (repo `streaming-discovery-agent`) reached over A2A. Built phase by phase as a way to learn agentic systems; the full story is in
 `docs/PLAN.md`, how to run it in `docs/SETUP.md`, the current state in `docs/HANDOFF.md`.
 
 ## Use it
@@ -31,23 +32,24 @@ concierge/          the AGENT side (your window)
                       conversations (pause/resume on a question, history, --chat)
   router.py           picks the route: rules first, an optional small model, else the team
   workflows.py        PLAY, SONG, STATUS as code (0 model calls; the policies are `if` statements)
+  discovery.py        the ONLY client of Agent B (A2A, contract discovery/1): service token, deadlines, and
+                      all-or-nothing validation; the only place search ids become playable
+  contracts/          discovery-1.schema.json, a copy of Agent B's (a test checks they match)
   engine.py           the Agent loop and McpToolbox (tokens per server, idempotency keys): used by all agents
   skill_agents.py     the Taste and Consensus agents (built from skills/*.md), check_titles
   skills.py, skills/  skill files: instructions + tools + permissions + turn budget
-  team.py             the Supervisor + Catalog agent + bridges: the graph's fallback
-  remote.py           the A2A client: asks a remote agent (optional, CATALOG_AGENT_URL)
+  team.py             the Supervisor + bridges (catalog = Agent B's discover, Taste, Consensus): the graph's fallback
   recorder.py         after a real play, code writes the watch history
-servers/            the three MCP servers (no model inside any of them), and one A2A agent server
-  catalog_agent/      server.py: the Catalog AGENT in its own process over A2A (optional; it uses catalog-mcp)
-  catalog/            server.py (search_title, search_youtube), lookup.py (cache, breaker, retries), youtube.py
+servers/            the two MCP servers (no model inside either). The catalog is Agent B (Phase 6)
   device/             server.py (tv_status, play_title: dry run, idempotent), tv.py, services/ (netflix, prime, youtube)
   taste/              server.py (likes, dislikes, history in Postgres: row-level security, consent, audit)
 common/             shared by both sides: config (.env), auth (token checks), login (PKCE, renewal), tracing,
-                    resilience (retry, breaker, cache, idempotency store), logsetup
-tools/              cli (pairing and TV tuning: bypasses login and dry run), experiments, profile_probe,
+                    resilience (retry, idempotency store), logsetup
+tools/              cli (pairing and TV tuning: bypasses login and dry run), profile_probe,
                     mcp_probe (call a server without a model), groq_models
-baselines/          single_agent.py and routed.py: earlier designs, kept only for the evals
+baselines/          routed.py: an earlier design, kept only for the evals
 tests/  evals/      python -m pytest tests  ·  python evals\run_evals.py  ·  python evals\drills.py
+                    (both use a FAKE Agent B, in-process: evals/fake_discovery_agent.py)
 docs/               SETUP, FLOWS, PLAN (history), HANDOFF (current state), the architecture diagram
 db/  keycloak/      Postgres schema and the Keycloak realm (mounted by the Docker containers: keep here)
 COMMANDS.ps1        every command, with comments
@@ -56,9 +58,10 @@ COMMANDS.ps1        every command, with comments
 ### Adding another service (JioHotstar, SonyLIV, ...)
 
 1. Add `servers/device/services/<name>.py` with `NAME`, `DEFAULT_PLAY` and `open_title(c, content_id, press_play, profile=None)`.
-2. Teach `extract_ids` in `servers/catalog/lookup.py` to read its id from the API's links, and add its id pattern to
-   `ID_PATTERNS` in `servers/device/server.py`.
-3. Register it in `servers/device/services/__init__.py`.
+2. In Agent B (repo `streaming-discovery-agent`): teach its catalog to read the service's id from the API's links,
+   and add the service to the `discovery/1` contract (`schemas/discovery-1.schema.json`, a new contract version).
+3. Copy the schema to `concierge/contracts/` here, and add the id pattern to `ID_PATTERNS` in `servers/device/server.py`.
+4. Register it in `servers/device/services/__init__.py`.
 
 ## TV not reachable? Check the network first
 

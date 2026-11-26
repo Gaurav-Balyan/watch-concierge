@@ -1,6 +1,6 @@
 """
 YouTube PLAY flow for device-mcp. The deep link works any time, with no profile step.
-(Searching YouTube is catalog-mcp's job: servers/catalog/youtube.py.)
+(Searching YouTube is the catalog's job: Agent B, the streaming-discovery-agent repo.)
 """
 from aiowebostv import WebOsClient
 

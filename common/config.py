@@ -45,7 +45,6 @@ def _list(name: str, default: str) -> list[str]:
 # TV_IP / TV_MAC are read with require() at the moment they are needed (tv.py),
 # so lookup-only commands still work without TV settings.
 KEY_FILE = BASE_DIR / ".webos_key"   # pairing key so the TV doesn't ask every time
-COUNTRY = "in"                       # country code for streaming availability lookups
 
 # ---------------------------------------------------------------- App IDs on this TV
 # (from `python -m tools.cli apps`)
@@ -114,10 +113,7 @@ DEVICE_DRY_RUN = _bool("DEVICE_DRY_RUN", True)
 OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "http://localhost:8080/realms/household")
 
 # Where each MCP server listens when run with --http (Phase 2). 127.0.0.1 = this PC only.
-CATALOG_MCP_PORT = _int("CATALOG_MCP_PORT", 8001)
-# Set to http://127.0.0.1:8001/mcp to make the agent use catalog-mcp over HTTP (needs python -m common.login).
-# Empty = start catalog_mcp.py over stdio as in Phase 1.
-CATALOG_MCP_URL = os.environ.get("CATALOG_MCP_URL", "")
+# (8001 was catalog-mcp until Phase 6: the catalog is Agent B now, port 8010.)
 DEVICE_MCP_PORT = _int("DEVICE_MCP_PORT", 8002)
 # Set to http://127.0.0.1:8002/mcp to make the agent use device-mcp over HTTP (needs python -m common.login).
 DEVICE_MCP_URL = os.environ.get("DEVICE_MCP_URL", "")
@@ -127,14 +123,9 @@ TASTE_MCP_URL = os.environ.get("TASTE_MCP_URL", "")
 # taste_mcp.py connects as the limited role taste_app (see db/01_init.sql), never as the superuser.
 TASTE_DB_URL = os.environ.get("TASTE_DB_URL", "postgresql://taste_app:taste-dev-pass@127.0.0.1:5433/household")
 
-# Idea 2 (A2A): the Catalog AGENT as its own process (python -m servers.catalog_agent.server, an A2A server).
-# Set CATALOG_AGENT_URL=http://127.0.0.1:8004 to make the Supervisor call it over A2A; empty = in-process, as before.
-CATALOG_AGENT_PORT = _int("CATALOG_AGENT_PORT", 8004)
-CATALOG_AGENT_URL = os.environ.get("CATALOG_AGENT_URL", "")
-A2A_TIMEOUT = _int("A2A_TIMEOUT", 120)          # seconds for one remote agent task (its model + its searches)
-
-# Phase 6: catalog discovery by Agent B (the Streaming Discovery Agent, its own app) over A2A, contract discovery/1.
-# Empty = the old in-process catalog (until Phase 6 step 6d removes it). Set to http://127.0.0.1:8010 to use Agent B.
+# Phase 6: catalog discovery is Agent B (the Streaming Discovery Agent, its own app) over A2A, contract
+# discovery/1. Agent A has no catalog of its own: empty = every search answers "catalog unavailable".
+# Locally: http://127.0.0.1:8010 (python -m discovery_agent in the streaming-discovery-agent repo).
 DISCOVERY_AGENT_URL = os.environ.get("DISCOVERY_AGENT_URL", "").rstrip("/")
 # Agent A's SERVICE identity for Agent B (ADR-005): a client-credentials token for audience discovery-agent.
 # Never a person's token. The secret is a dev value from keycloak/household-realm.json; Azure uses a secret store.
@@ -166,20 +157,10 @@ TRACE_CONTENT = _bool("TRACE_CONTENT", False)
 # Empty = no model: unsure requests go straight to the full team (FALLBACK). See: python -m tools.groq_models
 ROUTER_MODEL = os.environ.get("ROUTER_MODEL", "")
 # ---------------------------------------------------------------- Phase 4: resilience
-# Small SQLite files that must outlive one process: graph checkpoints, the TV's idempotency records,
-# the catalog cache and circuit breaker. In quick mode every request starts fresh stdio servers, so
+# Small SQLite files that must outlive one process: graph checkpoints and the TV's idempotency records
+# (the catalog cache and circuit breaker moved to Agent B). In quick mode every request starts fresh stdio servers, so
 # memory alone would forget them. Git-ignored. Tests and evals point it somewhere else.
 STATE_DIR = Path(os.environ.get("STATE_DIR", str(BASE_DIR / ".state")))
-# Catalog cache: a fresh answer is reused for this long (availability changes slowly; saves RapidAPI quota).
-CATALOG_CACHE_TTL = _int("CATALOG_CACHE_TTL", 24 * 3600)
-# When the catalog API is DOWN, an older cached answer (up to this age) is better than none.
-CATALOG_STALE_MAX = _int("CATALOG_STALE_MAX", 7 * 24 * 3600)
-# Retries for ONE catalog search: attempts, and the first backoff in seconds (doubled each time, with jitter).
-CATALOG_RETRIES = _int("CATALOG_RETRIES", 3)
-CATALOG_BACKOFF = float(os.environ.get("CATALOG_BACKOFF", "0.5"))
-# Circuit breaker: after this many failed searches in a row, stop calling the API for CATALOG_BREAKER_RESET s.
-CATALOG_BREAKER_FAILURES = _int("CATALOG_BREAKER_FAILURES", 3)
-CATALOG_BREAKER_RESET = _int("CATALOG_BREAKER_RESET", 60)
 # Groq: the SDK itself retries rate limits / 5xx / dropped connections with backoff. Retry at ONE layer only.
 GROQ_MAX_RETRIES = _int("GROQ_MAX_RETRIES", 2)
 # Fast TV check: after Wake-on-LAN, how long to wait for the TV to answer on the network at all.

@@ -4,8 +4,9 @@
 #   .\start-concierge.ps1
 # 1. starts the Docker containers keycloak and household-db
 # 2. waits until Keycloak answers
-# 3. opens one PowerShell window per MCP server (catalog, device, taste)
-#    + the catalog-agent (A2A, idea 2) window, but ONLY when CATALOG_AGENT_URL is set in .env
+# 3. opens one PowerShell window per MCP server (device, taste)
+#    + Agent B (the Streaming Discovery Agent, the catalog) in its own window, from the sibling folder
+#      ..\streaming-discovery-agent with its own conda env, when DISCOVERY_AGENT_URL is local and it is not running yet
 #    + the Telegram bot window, but ONLY when TELEGRAM_BOT_TOKEN is set in .env
 # 4. shows who is logged in
 # Stop: close the server windows, then  docker stop keycloak household-db jaeger
@@ -59,7 +60,6 @@ Write-Host "Keycloak is ready."
 
 # ---- 3. One window per server (each activates the conda env itself)
 $servers = @(
-    @{ Title = "catalog-mcp :8001"; Module = "servers.catalog.server" },
     @{ Title = "device-mcp :8002";  Module = "servers.device.server" },
     @{ Title = "taste-mcp :8003";   Module = "servers.taste.server" }
 )
@@ -68,10 +68,8 @@ foreach ($s in $servers) {
     Start-Process powershell -WorkingDirectory $root -ArgumentList "-NoExit", "-Command", $command
     Start-Sleep -Seconds 1
 }
-Write-Host "Opened three server windows. The device window's first line says LIVE or DRY RUN."
+Write-Host "Opened two server windows. The device window's first line says LIVE or DRY RUN."
 
-# The catalog-agent (A2A server, idea 2): only needed when the Supervisor is set to call it over the network.
-# Not set = the Catalog agent runs inside the concierge, as before, and no window is opened.
 function Get-Setting($name) {
     # A setting from this window's environment, else from .env (commented lines with # are skipped).
     $value = [Environment]::GetEnvironmentVariable($name)
@@ -81,13 +79,23 @@ function Get-Setting($name) {
     }
     return $value
 }
-$agentUrl = Get-Setting "CATALOG_AGENT_URL"
-if ($agentUrl) {
-    $command = "`$host.UI.RawUI.WindowTitle = 'catalog-agent (A2A) :8004'; conda activate watch-concierge; python -m servers.catalog_agent.server"
-    Start-Process powershell -WorkingDirectory $root -ArgumentList "-NoExit", "-Command", $command
-    Write-Host "Opened the catalog-agent window (A2A, $agentUrl): CATALOG_AGENT_URL is set."
+# Agent B, the catalog (Phase 6): its own app, repo and conda env. Started here only for convenience.
+$agentB = Get-Setting "DISCOVERY_AGENT_URL"
+$agentBDir = Join-Path (Split-Path $root -Parent) "streaming-discovery-agent"
+if (-not $agentB) {
+    Write-Host "DISCOVERY_AGENT_URL is not set in .env: every catalog search will say 'try again later'." -ForegroundColor Yellow
 } else {
-    Write-Host "catalog-agent not started: CATALOG_AGENT_URL is not set (the Catalog agent runs in-process)."
+    $running = $false
+    try { Invoke-WebRequest "$agentB/healthz" -UseBasicParsing -TimeoutSec 2 | Out-Null; $running = $true } catch { }
+    if ($running) {
+        Write-Host "Agent B is already running at $agentB."
+    } elseif ($agentB -match "^http://127\.0\.0\.1:" -and (Test-Path $agentBDir)) {
+        $command = "`$host.UI.RawUI.WindowTitle = 'discovery-agent (Agent B) :8010'; conda activate discovery-agent; python -m discovery_agent"
+        Start-Process powershell -WorkingDirectory $agentBDir -ArgumentList "-NoExit", "-Command", $command
+        Write-Host "Opened the Agent B window ($agentB, from $agentBDir)."
+    } else {
+        Write-Host "Agent B does not answer at $agentB. Start it in its own repo: python -m discovery_agent" -ForegroundColor Yellow
+    }
 }
 
 # The Telegram bot (text + voice notes from the phone): only when it has a token. It needs the servers above.

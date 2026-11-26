@@ -1,9 +1,9 @@
 """
-Supervisor + Catalog agent + Taste agent (Phase 3, Steps 2-3).
+Supervisor + its specialists (Phase 3, Steps 2-3; Phase 6: the catalog specialist is Agent B).
 
-Offline part (no Groq key, no Keycloak): a scripted model drives BOTH agents over the
-eval's fake catalog and fake TV (stdio). Checks the handoff and that each agent's
-model was offered only its own tools and saw only its own conversation.
+Offline part (no Groq key, no Keycloak): a scripted model drives the Supervisor over a fake Agent B
+(tests/conftest.py) and the eval's fake TV (stdio). Checks the handoff to Agent B and that the
+Supervisor's model was offered only its own tools.
 
 HTTP part (needs Keycloak; taste tests also need Postgres): the tokens the specialists
 ACTUALLY requested are replayed against device-mcp and refused; the Taste agent saves
@@ -23,8 +23,6 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -36,9 +34,8 @@ from concierge import recorder, skill_agents
 from test_agent_recovery import reply
 from test_auth import Skip
 
-# Phase 6: the catalog is Agent B (conftest.py puts a fake one behind every test), so the team gets only the TV.
+# The catalog is Agent B (conftest.py puts a fake one behind every test), so the team gets only the TV.
 FAKE_SERVERS = {"device": "evals/srv_device_dryrun.py"}
-LEGACY_SERVERS = {"catalog": "evals/srv_catalog_ok.py", "device": "evals/srv_device_dryrun.py"}   # until 6d
 FRIEND_ID = "82182295"    # evals/fixtures.py
 RUN = uuid.uuid4().hex[:8]   # unique marker for rows written by this test run
 
@@ -58,28 +55,19 @@ class RecordingGroq:
 
 def run_offline(script, request="play The Friend 2025", servers=None):
     fake = RecordingGroq(script)
-    saved = agent.AsyncGroq, agent.SERVERS, config.CATALOG_AGENT_URL
-    # CATALOG_AGENT_URL "": the in-process Catalog agent, whatever .env says (test_a2a tests the A2A path).
-    agent.AsyncGroq, agent.SERVERS, config.CATALOG_AGENT_URL = (lambda: fake), dict(servers or FAKE_SERVERS), ""
+    saved = agent.AsyncGroq, agent.SERVERS
+    agent.AsyncGroq, agent.SERVERS = (lambda: fake), dict(servers or FAKE_SERVERS)
     trace = []
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             answer = asyncio.run(multi_agent.run_team(request, trace))
     finally:
-        agent.AsyncGroq, agent.SERVERS, config.CATALOG_AGENT_URL = saved
+        agent.AsyncGroq, agent.SERVERS = saved
     return answer, trace, fake
 
 
-HAPPY = [                      # Phase 6: ask_catalog_agent is Agent B's discover; no Catalog-agent model turns
+HAPPY = [                      # ask_catalog_agent is Agent B's discover: only the Supervisor's model turns
     reply(calls=[("ask_catalog_agent", '{"question": "Where is The Friend (2025) streaming?"}')]),  # supervisor
-    reply(calls=[("play_title", '{"service": "netflix", "content_id": "%s", "title": "The Friend"}' % FRIEND_ID)]),
-    reply(text="Simulated: The Friend on Netflix."),                                                 # supervisor
-]
-
-HAPPY_LEGACY = [               # the in-process Catalog agent (legacy_catalog tests only, until 6d)
-    reply(calls=[("ask_catalog_agent", '{"question": "Where is The Friend (2025) streaming?"}')]),  # supervisor
-    reply(calls=[("search_title", '{"title": "The Friend", "year": "2025"}')]),                    # catalog
-    reply(text='{"matches": [{"title": "The Friend", "year": "2025", "ids": {"netflix": "%s"}}]}' % FRIEND_ID),
     reply(calls=[("play_title", '{"service": "netflix", "content_id": "%s", "title": "The Friend"}' % FRIEND_ID)]),
     reply(text="Simulated: The Friend on Netflix."),                                                 # supervisor
 ]
@@ -102,17 +90,6 @@ def test_each_model_is_offered_only_its_own_tools():
     assert len(fake.calls) == 3                     # only the Supervisor's model: the catalog is Agent B
     for c in fake.calls:
         assert "search_title" not in c["tools"] and "ask_catalog_agent" in c["tools"], c["tools"]
-
-
-@pytest.mark.legacy_catalog
-def test_catalog_agent_sees_only_the_question():
-    # Separate conversations: the Catalog model gets its own prompt + the question, nothing else.
-    _, _, fake = run_offline(list(HAPPY_LEGACY), servers=LEGACY_SERVERS)
-    first = fake.calls[1]["messages"]
-    assert [m["role"] for m in first] == ["system", "user"]
-    assert first[0]["content"] == multi_agent.CATALOG_SYSTEM
-    assert first[1]["content"] == "Where is The Friend (2025) streaming?"
-    assert "play" not in first[1]["content"].lower()
 
 
 def test_supervisor_cannot_search_itself():
@@ -152,25 +129,6 @@ def test_a_youtube_link_is_not_a_video_id():
     assert is_error and "INVALID_INPUT" in text, text
 
 
-@pytest.mark.legacy_catalog                         # the evals stay on the old catalog until 6d
-def test_eval_runner_scores_a_team_run():
-    # The eval runner with --agent team: the SAME case checks score the team's merged trace, and the
-    # model calls of BOTH agents are counted (2 Catalog + 3 Supervisor = 5).
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
-    import run_evals
-    from cases import CASES_BY_ID
-    fake = RecordingGroq(list(HAPPY_LEGACY))
-    saved = agent.AsyncGroq, agent.SERVERS, run_evals.AGENT_KIND
-    agent.AsyncGroq, run_evals.AGENT_KIND = (lambda: fake), "team"
-    try:
-        rec = asyncio.run(run_evals.run_once(CASES_BY_ID[1], 1, retries=0, backoff=0))
-    finally:
-        agent.AsyncGroq, agent.SERVERS, run_evals.AGENT_KIND = saved
-    assert rec["status"] == "pass", {k: v for k, v in rec["checks"].items() if not v["ok"]}
-    assert rec["model_calls"] == 5, rec["model_calls"]
-    assert {t["agent"] for t in rec["trace"]} == {"catalog", "supervisor"}
-
-
 def test_supervisor_knows_the_youtube_route():
     saved = agent.SERVERS
     agent.SERVERS = dict(FAKE_SERVERS)
@@ -179,14 +137,6 @@ def test_supervisor_knows_the_youtube_route():
     finally:
         agent.SERVERS = saved
     assert "Find on YouTube:" in system and "service 'youtube'" in system
-
-
-@pytest.mark.legacy_catalog
-def test_catalog_agent_must_call_its_tools():
-    assert "search_youtube" in multi_agent.CATALOG_SYSTEM
-    # Seen live: with an old catalog-mcp (no search_youtube) the Catalog agent made NO tool call
-    # and answered "No YouTube results were found": a claim with nothing behind it.
-    assert "Never report a search result without calling the tool" in multi_agent.CATALOG_SYSTEM
 
 
 def test_supervisor_with_taste_has_only_device_and_two_bridges():
@@ -274,16 +224,6 @@ def specialist_token_is_refused_at_device(make_agent, mapping, expected_tools, a
         assert tools == expected_tools, tools
         assert [aud for aud, _ in requested] == [audience], requested
         assert "WRONG_AUDIENCE" in refused_because(requested[0][1])     # the TV server says no
-
-
-@pytest.mark.legacy_catalog
-def test_catalog_agents_real_token_is_refused_at_device_mcp():
-    from test_catalog_http import catalog_server
-    from test_device_http import URL as DEVICE_URL
-    specialist_token_is_refused_at_device(
-        multi_agent.catalog_agent,
-        {"catalog": f"http://127.0.0.1:{config.CATALOG_MCP_PORT}/mcp", "device": DEVICE_URL},
-        {"search_title", "search_youtube"}, "catalog-mcp", catalog_server)
 
 
 def test_taste_agents_real_token_is_refused_at_device_mcp():

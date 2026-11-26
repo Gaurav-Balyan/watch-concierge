@@ -1,10 +1,17 @@
 """
-The fake catalog used by the evals.
+The fake catalog used by the evals and tests: what the FAKE Agent B (fake_discovery_agent.py) answers from.
 
-Fixed data means a case never depends on RapidAPI, never uses your quota, and
-gives the same answer every run. The ids below are what the checks compare against.
+Fixed data means a case never depends on Agent B, RapidAPI or the network, and gives the same
+answer every run. The ids below are what the checks compare against.
 """
-from servers.catalog.lookup import Match
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Match:                      # one title on one or more services (the shape catalog-mcp returned)
+    title: str
+    year: str
+    ids: dict = field(default_factory=dict)   # e.g. {"netflix": "82182295", "prime": "amzn1.dv.gti.<uuid>"}
 
 THE_FRIEND_NETFLIX = "82182295"
 GAME_CHANGER_2025_PRIME = "amzn1.dv.gti.5dc381a7-270a-4b0b-b5d1-e7a50f47345f"
@@ -44,7 +51,7 @@ YOUTUBE = [  # fixed YouTube results for the evals and tests (no network)
 
 
 def find_videos(query: str, limit: int = 3) -> list[dict]:
-    """Same signature as services.youtube.find_videos, over the fixed list."""
+    """Like Agent B's YouTube search, over the fixed list."""
     q = query.lower()
     for key, videos in YOUTUBE:
         if key in q:
@@ -53,7 +60,7 @@ def find_videos(query: str, limit: int = 3) -> list[dict]:
 
 
 async def search(title: str, year: str | None = None, only: str | None = None) -> list[Match]:
-    """Same signature and result type as lookup.find_title, but over the fixed catalog."""
+    """Like Agent B's title search (a substring match, a year filter), over the fixed catalog."""
     q = " ".join(title.lower().split())
     found = []
     for t, y, ids in CATALOG:

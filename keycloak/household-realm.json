@@ -49,27 +49,6 @@
             ]
         },
         {
-            "name": "catalog-mcp",
-            "protocol": "openid-connect",
-            "attributes": {
-                "include.in.token.scope": "true",
-                "display.on.consent.screen": "false"
-            },
-            "protocolMappers": [
-                {
-                    "name": "audience catalog-mcp",
-                    "protocol": "openid-connect",
-                    "protocolMapper": "oidc-audience-mapper",
-                    "config": {
-                        "included.custom.audience": "catalog-mcp",
-                        "access.token.claim": "true",
-                        "id.token.claim": "false",
-                        "introspection.token.claim": "true"
-                    }
-                }
-            ]
-        },
-        {
             "name": "device-mcp",
             "protocol": "openid-connect",
             "attributes": {
@@ -156,7 +135,6 @@
                 "pkce.code.challenge.method": "S256"
             },
             "optionalClientScopes": [
-                "catalog-mcp",
                 "device-mcp",
                 "taste-mcp",
                 "taste-household-read"

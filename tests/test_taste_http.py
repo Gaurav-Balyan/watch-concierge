@@ -26,8 +26,8 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 
 from common import config
-from test_auth import GAURAV, MISHIKA, Skip, keycloak_token
-from test_catalog_http import http_server, last_auth_log_line, post_initialize
+from test_auth import GAURAV, MISHIKA, Skip, keycloak_token, service_token
+from mcp_http import http_server, last_auth_log_line, post_initialize
 
 URL = f"http://127.0.0.1:{config.TASTE_MCP_PORT}/mcp"
 SERVER_LOG = config.BASE_DIR / "logs" / "test_taste_http.log"
@@ -82,8 +82,8 @@ def run(coro):
 
 # ----------------------------------------------------------------- the door
 def test_tokens_for_other_servers_are_refused():
-    for scope in ("openid catalog-mcp", "openid device-mcp"):
-        assert post_initialize(keycloak_token("gaurav", scope), URL)[0] == 401
+    for token in (keycloak_token("gaurav", "openid device-mcp"), service_token()):     # TV; Agent B
+        assert post_initialize(token, URL)[0] == 401
         assert "WRONG_AUDIENCE" in last_auth_log_line(SERVER_LOG)
 
 

@@ -4,16 +4,16 @@ return   # CHEAT SHEET, not a script: this line stops it if run by accident. Cop
 # Details: SETUP.md. Every command runs from the project folder, with the conda environment active.
 # =====================================================================================================
 
-cd "D:\Gaurav Balyan\AI Agents\Watch Concierge"
+cd "D:\Gaurav Balyan\AI Agents\Streamwise\Watch Concierge"
 conda activate watch-concierge
 
 
 # -----------------------------------------------------------------------------------------------------
 # 1. START EVERYTHING (full mode: login, per-person profiles and taste)
 # -----------------------------------------------------------------------------------------------------
-.\start-concierge.ps1               # starts Keycloak + Postgres (+ Jaeger if it exists), opens 3 server windows:
-                                    #   catalog-mcp :8001, device-mcp :8002 (first line: LIVE or DRY RUN), taste-mcp :8003
-                                    #   + catalog-agent :8004 ONLY if CATALOG_AGENT_URL is set (A2A, optional: section 7b)
+.\start-concierge.ps1               # starts Keycloak + Postgres (+ Jaeger if it exists), opens the server windows:
+                                    #   device-mcp :8002 (first line: LIVE or DRY RUN), taste-mcp :8003
+                                    #   + Agent B (the catalog) :8010 from ..\streaming-discovery-agent, if not running
 python -m common.login --status            # who is logged in, and for how long
 
 
@@ -85,34 +85,32 @@ docker exec household-db psql -U postgres -d household -c "select * from househo
 # ROUTER_MODEL=<model>      optional small model for requests the router's rules can't place
 # TV_WAKE_WINDOW=25         seconds to wait for the TV on the network after Wake-on-LAN (raise if standby is slow)
 # PRIME_PRESS_PLAY=1        also press Play on Prime title pages (off by default)
-# CATALOG_CACHE_TTL=86400   reuse catalog answers for this many seconds
-# CATALOG_AGENT_URL=http://127.0.0.1:8004   the Catalog agent over A2A (its own process, section 7b); empty = in-process
+# DISCOVERY_AGENT_URL=http://127.0.0.1:8010   Agent B, the catalog (Phase 6). Empty = every search says "try again later"
+# DISCOVERY_CLIENT_SECRET=...   Agent A's service identity for Agent B (dev value in keycloak\household-realm.json)
+# (The catalog cache, retries and RAPIDAPI_KEY are Agent B's settings, in its own .env.)
 
 
 # -----------------------------------------------------------------------------------------------------
 # 7. OTHER ENTRY POINTS (kept for comparison and evals; concierge/graph.py is the one to use)
 # -----------------------------------------------------------------------------------------------------
 python -m baselines.routed "play The Friend 2025"         # same routes, hand-written dispatch (Phase 3), not durable
-python -m concierge.team "play The Friend 2025"    # the team only: Supervisor + specialists (4-6 model calls)
-python -m baselines.single_agent "play The Friend 2025"          # one agent with every tool (Phases 1-2)
+python -m concierge.team "play The Friend 2025"    # the team only: Supervisor + specialists; the catalog is Agent B
 
 
 # -----------------------------------------------------------------------------------------------------
-# 7b. A2A (idea 2, optional): the Catalog agent in its OWN process. Not needed to watch anything.
+# 7b. AGENT B (the catalog, Phase 6): its own repo, env and window. start-concierge.ps1 opens it for you.
 # -----------------------------------------------------------------------------------------------------
-python -m servers.catalog_agent.server             # its own window: A2A server on 127.0.0.1:8004 (no login yet)
-irm http://127.0.0.1:8004/.well-known/agent-card.json   # its Agent Card (discovery)
-# then in .env: CATALOG_AGENT_URL=http://127.0.0.1:8004  -> only TEAM requests use it ("play X" is a code workflow)
-python -m concierge.team "where can I watch the diplomat?"   # look for ">>> asking the remote catalog-agent over A2A"
+irm http://127.0.0.1:8010/healthz                          # is it up?
+irm http://127.0.0.1:8010/.well-known/agent-card.json      # its Agent Card
+python -m concierge.team "where can I watch the diplomat?"   # look for ">>> asking Agent B (discover) over A2A"
+# In its own repo (conda activate discovery-agent):  python scripts\ask.py lookup_title "The Friend" 2025
 
 
 # -----------------------------------------------------------------------------------------------------
 # 8. LOOK INSIDE (no request, or no model)
 # -----------------------------------------------------------------------------------------------------
-python -m baselines.single_agent --tools                          # every tool and server; full mode shows "(http, as <person>)"
-python -m concierge.team --tools                    # each agent's own toolbox (no overlap)
+python -m concierge.team --tools                    # each agent's own toolbox (no overlap); full mode shows "(http, as <person>)"
 python -m tools.groq_models                         # model ids your Groq key can use
-python -m tools.mcp_probe "the friend" 2025            # call catalog search_title directly, no model
 python -m tools.mcp_probe device tv_status             # read-only TV check, no model
 Get-Content logs\device_mcp.log -Tail 30         # every TV action, with who asked (and idempotent repeats)
 ipconfig | Select-String "IPv4"                  # TV unreachable? the PC must be on the TV's network (see README)
@@ -120,11 +118,11 @@ ping 192.168.1.6                                 # ...and must reach TV_IP; then
 
 
 # -----------------------------------------------------------------------------------------------------
-# 9. TESTS, EVALS, DRILLS (close the 3 server windows first: the tests start their own copies)
+# 9. TESTS, EVALS, DRILLS (close the device and taste windows first: the tests start their own copies)
 # -----------------------------------------------------------------------------------------------------
-python -m pytest tests                                              # 192 tests (Keycloak + Postgres up)
-python evals\drills.py                                              # 5 failure drills, ~1 min, no Groq/TV/RapidAPI
-python evals\run_evals.py --agent graph --reps 3 --label graph      # evals: fake TV + catalog, real Groq
+python -m pytest tests                                              # all tests (Keycloak + Postgres up; a fake Agent B)
+python evals\drills.py                                              # 6 failure drills, ~1 min, no Groq/TV/Agent B
+python evals\run_evals.py --agent graph --reps 3 --label graph      # evals: fake TV + fake Agent B, real Groq
 python evals\run_evals.py --compare evals\results\<A>.json evals\results\<B>.json
 python evals\selftest.py                                            # proves the eval checks themselves
 
@@ -140,9 +138,9 @@ python -m tools.cli                                    # full list
 
 
 # -----------------------------------------------------------------------------------------------------
-# 11. QUICK MODE (no Docker, no login): comment out the three *_MCP_URL lines in .env, then
+# 11. QUICK MODE (no login): comment out the two *_MCP_URL lines in .env; Keycloak and Agent B still needed
 # -----------------------------------------------------------------------------------------------------
-python -m concierge.graph "play The Friend 2025"           # catalog + device start by themselves; no taste; highlighted profile
+python -m concierge.graph "play The Friend 2025"           # device starts by itself; no taste; highlighted profile
 
 
 # -----------------------------------------------------------------------------------------------------

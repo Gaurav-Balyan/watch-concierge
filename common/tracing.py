@@ -7,14 +7,15 @@ THE WORDS
                one connection. Has a name, a start and end time, attributes, and a PARENT.
     parent     the span that was open when this one started. Parents make the tree:
                    agent supervisor
-                     execute_tool ask_catalog_agent
-                       agent catalog            <- a whole agent, nested inside a tool call
-                         execute_tool search_title
-    attribute  a key/value fact on a span: gen_ai.agent.name=catalog, mcp.server=catalog,
+                     execute_tool ask_consensus_agent
+                       agent consensus          <- a whole agent, nested inside a tool call
+                         execute_tool check_titles
+                           a2a discovery lookup_titles   <- the call to Agent B (Phase 6)
+    attribute  a key/value fact on a span: gen_ai.agent.name=consensus, mcp.server=taste,
                gen_ai.usage.input_tokens=812, tool.is_error=false ...
     context    "which span is open right now". Python keeps it in a contextvar, which
-               asyncio carries into awaited code. That is why the Catalog agent's spans land
-               UNDER ask_catalog_agent without any code passing a span around.
+               asyncio carries into awaited code. That is why the Consensus agent's spans land
+               UNDER ask_consensus_agent without any code passing a span around.
     exporter   where finished spans go: printed as a tree (TRACING=print), or sent to Jaeger
                over OTLP (TRACING=jaeger), or kept in memory (the tests).
 

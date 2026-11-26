@@ -1,8 +1,8 @@
 """
 Phase 3, Step 7: WORKFLOWS. Fixed steps in code for requests that need no judgement.
 
-    PLAY   search_title -> decide (code) -> play_title -> a fixed sentence
-    SONG   search_youtube -> play the first video -> a fixed sentence
+    PLAY   Agent B lookup_title -> decide (code) -> play_title -> a fixed sentence
+    SONG   Agent B search_youtube -> play the first video -> a fixed sentence
     STATUS tv_status -> a fixed sentence
 
 0 model calls. The POLICIES that were prompt lines (and that the evals showed holding only sometimes)
@@ -10,7 +10,7 @@ are `if` statements here, so they always hold and a unit test can prove them:
     * a year only if the person typed one (never guessed)
     * a title on BOTH services and no service named -> ask which; a service named -> use it
     * several matching titles -> ask which; none -> say so (never blame the title for a system error)
-    * the content id goes from search_title to play_title by CODE (no model copies it)
+    * the content id goes from Agent B's validated result to play_title by CODE (no model copies it)
     * the answer never claims playback: the TV cannot confirm it
 Each workflow opens only the servers it needs (one narrow token each). The final sentence is a
 TEMPLATE, not model text: it costs nothing and cannot overclaim; the price is plainer wording.
@@ -22,7 +22,6 @@ The graph pauses on it and later plays the option the reply picks (pick_option, 
 import json
 import re
 
-from common import config
 from concierge import discovery
 from concierge import engine
 from concierge import recorder
@@ -130,32 +129,20 @@ LOOKUP_FAILED = ("I couldn't look that up right now: the catalog service had a p
 
 async def play_title(params: dict, trace: list | None) -> str | None:
     """None = 'not mine' (the router should hand the request to the team).
-    Phase 6: with DISCOVERY_AGENT_URL set, the search is an A2A call to Agent B (lookup_title, validated by
-    concierge.discovery); otherwise Agent A's own catalog-mcp, as before. The decision is the same code."""
+    The search is an A2A call to Agent B (lookup_title, validated by concierge.discovery); the TV is
+    connected only when there is something to play."""
     title, year, wanted = params.get("title"), params.get("year"), params.get("service")
     if not title:
         return None
     who = "workflow:play"
-    if config.DISCOVERY_AGENT_URL:
-        try:
-            matches = await discovery.lookup_title(title, year, trace, who)       # a year ONLY if typed
-        except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed):
-            return LOOKUP_FAILED                    # a SYSTEM problem, never "not found"
-        decision = _decide(matches, title, year, wanted)
-        if not isinstance(decision, tuple):
-            return decision                         # a question or "not found": the TV is not needed
-        async with engine.McpToolbox(_servers("device")) as box:
-            service, content_id, label, note = decision
-            return await _play(box, service, content_id, label, trace, who, note)
-    async with engine.McpToolbox(_servers("catalog", "device")) as box:
-        args = {"title": title, **({"year": year} if year else {})}          # a year ONLY if typed
-        text, is_error = await engine.call_traced(box, "search_title", args, trace, who)
-        if is_error:
-            # A SYSTEM problem, not the title's fault: say so, and do not say "not found".
-            return LOOKUP_FAILED
-        decision = _decide(json.loads(text).get("matches", []), title, year, wanted)
-        if not isinstance(decision, tuple):
-            return decision
+    try:
+        matches = await discovery.lookup_title(title, year, trace, who)           # a year ONLY if typed
+    except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed):
+        return LOOKUP_FAILED                        # a SYSTEM problem, never "not found"
+    decision = _decide(matches, title, year, wanted)
+    if not isinstance(decision, tuple):
+        return decision                             # a question or "not found": the TV is not needed
+    async with engine.McpToolbox(_servers("device")) as box:
         service, content_id, label, note = decision
         return await _play(box, service, content_id, label, trace, who, note)
 
@@ -208,22 +195,13 @@ async def play_song(params: dict, trace: list | None) -> str | None:
     if not query:
         return None
     who = "workflow:song"
-    if config.DISCOVERY_AGENT_URL:                  # Phase 6: Agent B over A2A (search_youtube)
-        try:
-            videos = await discovery.search_youtube(query, trace, who)
-        except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed):
-            return YOUTUBE_FAILED
-        if not videos:
-            return f"I couldn't find \"{query}\" on YouTube."
-        async with engine.McpToolbox(_servers("device")) as box:
-            return await _play(box, "youtube", videos[0]["video_id"], _video_label(videos[0]), trace, who)
-    async with engine.McpToolbox(_servers("catalog", "device")) as box:
-        text, is_error = await engine.call_traced(box, "search_youtube", {"query": query}, trace, who)
-        if is_error:
-            return YOUTUBE_FAILED
-        videos = json.loads(text).get("videos", [])
-        if not videos:
-            return f"I couldn't find \"{query}\" on YouTube."
+    try:
+        videos = await discovery.search_youtube(query, trace, who)                # Agent B over A2A
+    except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed):
+        return YOUTUBE_FAILED
+    if not videos:
+        return f"I couldn't find \"{query}\" on YouTube."
+    async with engine.McpToolbox(_servers("device")) as box:
         return await _play(box, "youtube", videos[0]["video_id"], _video_label(videos[0]), trace, who)
 
 

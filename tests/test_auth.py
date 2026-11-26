@@ -81,8 +81,8 @@ def test_good_token_is_accepted():
 
 
 def test_token_for_another_server_is_rejected():
-    # The core rule: a token meant for catalog-mcp cannot be used at device-mcp.
-    assert rejected(make_token(aud="catalog-mcp")) == AuthError.WRONG_AUDIENCE
+    # The core rule: a token meant for another server (here taste-mcp) cannot be used at device-mcp.
+    assert rejected(make_token(aud="taste-mcp")) == AuthError.WRONG_AUDIENCE
 
 
 def test_token_with_no_audience_is_rejected():
@@ -91,9 +91,9 @@ def test_token_with_no_audience_is_rejected():
 
 
 def test_token_for_several_servers_is_accepted_by_each():
-    token = make_token(aud=["taste-mcp", "catalog-mcp"])
+    token = make_token(aud=["taste-mcp", "discovery-agent"])
     assert verifier("taste-mcp").verify(token).user_id == GAURAV
-    assert verifier("catalog-mcp").verify(token).user_id == GAURAV
+    assert verifier("discovery-agent").verify(token).user_id == GAURAV
     assert rejected(token, "device-mcp") == AuthError.WRONG_AUDIENCE
 
 
@@ -169,6 +169,23 @@ def keycloak_token(username: str, scope: str) -> str:
         raise
 
 
+def service_token() -> str:
+    """Agent A's SERVICE token for Agent B (client credentials, ADR-005): no person in it."""
+    import os
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    from common import config
+    data = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": config.DISCOVERY_CLIENT_ID,
+                                   "client_secret": os.environ.get("DISCOVERY_CLIENT_SECRET")
+                                   or "concierge-agent-dev-secret"}).encode()      # the realm file's dev value
+    try:
+        with urllib.request.urlopen(f"{config.OIDC_ISSUER}/protocol/openid-connect/token", data, timeout=10) as r:
+            return json.loads(r.read())["access_token"]
+    except (urllib.error.URLError, ConnectionError) as e:
+        raise Skip(f"Keycloak not reachable at {config.OIDC_ISSUER} ({e})")
+
+
 def real_rejected(token, audience):
     try:
         caller = TokenVerifier(audience).verify(token)
@@ -180,13 +197,20 @@ def real_rejected(token, audience):
 def test_live_device_token_works_only_at_device_mcp():
     token = keycloak_token("gaurav", "openid device-mcp")
     assert TokenVerifier("device-mcp").verify(token).user_id == GAURAV
-    assert real_rejected(token, "catalog-mcp") == AuthError.WRONG_AUDIENCE
+    assert real_rejected(token, "discovery-agent") == AuthError.WRONG_AUDIENCE
     assert real_rejected(token, "taste-mcp") == AuthError.WRONG_AUDIENCE
 
 
 def test_live_token_without_scope_works_nowhere():
     token = keycloak_token("gaurav", "openid")
-    for audience in ("catalog-mcp", "device-mcp", "taste-mcp"):
+    for audience in ("discovery-agent", "device-mcp", "taste-mcp"):
+        assert real_rejected(token, audience) == AuthError.WRONG_AUDIENCE
+
+
+def test_live_agent_bs_service_token_works_at_no_mcp_server():
+    # Agent A's token for Agent B (Phase 6) names no person and opens none of the household's servers.
+    token = service_token()
+    for audience in ("device-mcp", "taste-mcp"):
         assert real_rejected(token, audience) == AuthError.WRONG_AUDIENCE
 
 

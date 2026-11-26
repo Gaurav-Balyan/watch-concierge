@@ -2,10 +2,11 @@
 Phase 4 FAILURE DRILLS: break one thing on purpose, run a real request through the graph, and look at
 what the person would be told, how long it took, and whether anything happened twice.
 
-    python evals/drills.py              all drills (about a minute; no Groq, no TV, no RapidAPI)
+    python evals/drills.py              all drills (about a minute; no Groq, no TV, no Agent B, no RapidAPI)
     python evals/drills.py 1,4          some of them
 
-Each drill uses the eval fakes (fake catalog, fake TV). Every pretend TV launch is counted, so a
+Each drill uses the eval fakes (a fake Agent B, in-process, and a fake TV). The catalog's own cache, retries
+and circuit breaker are Agent B's since Phase 6: its repo drills those. Every pretend TV launch is counted, so a
 double launch would show. What "good" means is written next to each drill and checked.
 """
 import _paths  # noqa: F401  (must come first: sets up sys.path)
@@ -25,6 +26,7 @@ from concierge import engine as agent
 from common import config
 from concierge import graph
 from eval_servers import EVAL_STATE
+import fake_discovery_agent as fakeb
 
 ROOT = _paths.ROOT
 LAUNCHES = EVAL_STATE / "launches.log"
@@ -42,12 +44,11 @@ def launches() -> int:
     return len(LAUNCHES.read_text().split()) if LAUNCHES.exists() else 0
 
 
-def ask(request: str, catalog="ok", device="dryrun") -> tuple[str, float]:
-    agent.SERVERS = {"catalog": f"evals/srv_catalog_{catalog}.py", "device": f"evals/srv_device_{device}.py"}
-    config.CATALOG_AGENT_URL = ""      # fake world only: never a real remote agent
-    config.DISCOVERY_AGENT_URL = ""    # Phase 6: in-process drills keep the fake catalog servers until 6d
+def ask(request: str, agent_b="ok", device="dryrun") -> tuple[str, float]:
+    """agent_b: a fake Agent B mode (fake_discovery_agent.py), e.g. ok, down, rate_limited, slow."""
+    agent.SERVERS = {"device": f"evals/srv_device_{device}.py"}
     start = time.monotonic()
-    with contextlib.redirect_stdout(io.StringIO()):
+    with fakeb.agent_b(agent_b), contextlib.redirect_stdout(io.StringIO()):   # never the real Agent B
         answer = asyncio.run(graph.run_graph(request, []))
     return answer, time.monotonic() - start
 
@@ -76,33 +77,38 @@ def drill_crash_and_resume():
 
 
 def drill_server_dies():
-    """The catalog MCP server dies as it starts (like a restart). Good: the play node is retried
+    """The TV's MCP server dies as it starts (like a restart). Good: the play node is retried
     and the request works; nothing is launched twice."""
-    (EVAL_STATE / "flaky_catalog_starts").unlink(missing_ok=True)
-    answer, took = ask("play The Friend 2025", catalog="flaky")
-    starts = int((EVAL_STATE / "flaky_catalog_starts").read_text())
-    return "simulation" in answer and starts == 2, answer, took, f"catalog server started {starts}x"
+    (EVAL_STATE / "flaky_device_starts").unlink(missing_ok=True)
+    answer, took = ask("play The Friend 2025", device="flaky")
+    starts = int((EVAL_STATE / "flaky_device_starts").read_text())
+    return "simulation" in answer and starts == 2, answer, took, f"TV server started {starts}x"
 
 
-def drill_api_down_breaker():
-    """The catalog API is DOWN. Good: the first requests each retry and say "try again later" (never
-    "not found"); after CATALOG_BREAKER_FAILURES of them the breaker opens and the next one fails FAST."""
-    (EVAL_STATE / "catalog.sqlite").unlink(missing_ok=True)
-    times, answers = [], []
-    for _ in range(config.CATALOG_BREAKER_FAILURES + 1):
-        answer, took = ask("play The Friend 2025", catalog="down")
-        times.append(took)
-        answers.append(answer)
-    honest = all("couldn't find" not in a and "try again later" in a for a in answers)
-    fast = times[-1] < min(times[:-1])
-    detail = "times: " + ", ".join(f"{t:.1f}s" for t in times) + "  (last one: breaker open, no API call)"
-    return honest and fast, answers[-1], times[-1], detail
+def drill_agent_b_down():
+    """Agent B does not answer. Good: an honest "try again later" (never "not found"), quickly, and the
+    TV is never touched: the play node does not even connect to it."""
+    answer, took = ask("play The Friend 2025", agent_b="down")
+    return "couldn't find" not in answer and "try again later" in answer, answer, took, "Agent B unreachable"
 
 
-def drill_rate_limited():
-    """RapidAPI says 429. Good: no instant retry (quotas are monthly), an honest "try again later"."""
-    answer, took = ask("play The Friend 2025", catalog="rate_limited")
-    return "couldn't find" not in answer and "try again later" in answer, answer, took, "no retry for a long 429"
+def drill_agent_b_rate_limited():
+    """Agent B answers rate_limited (its RapidAPI quota). Good: no retry from Agent A, an honest "try again later"."""
+    answer, took = ask("play The Friend 2025", agent_b="rate_limited")
+    return "couldn't find" not in answer and "try again later" in answer, answer, took, "outcome rate_limited"
+
+
+def drill_agent_b_slow():
+    """Agent B takes longer than Agent A waits. Good: Agent A gives up on time, says "try again later", and
+    never trusts the unfinished task."""
+    saved = dict(config.DISCOVERY_TIMEOUTS)
+    config.DISCOVERY_TIMEOUTS.update(lookup_title=1)        # the fake answers after 3 s
+    try:
+        answer, took = ask("play The Friend 2025", agent_b="slow")
+    finally:
+        config.DISCOVERY_TIMEOUTS.update(saved)
+    ok = "couldn't find" not in answer and "try again later" in answer and took < 6   # 1 s + one retry of 1 s
+    return ok, answer, took, "deadline 1 s, one retry"
 
 
 def drill_tv_unreachable():
@@ -112,8 +118,8 @@ def drill_tv_unreachable():
     return "Nothing was launched" in answer, answer, took, "TV_UNREACHABLE path"
 
 
-DRILLS = [drill_crash_and_resume, drill_server_dies, drill_api_down_breaker, drill_rate_limited,
-          drill_tv_unreachable]
+DRILLS = [drill_crash_and_resume, drill_server_dies, drill_agent_b_down, drill_agent_b_rate_limited,
+          drill_agent_b_slow, drill_tv_unreachable]
 
 
 def main(argv=None) -> int:

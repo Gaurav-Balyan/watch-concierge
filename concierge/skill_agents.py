@@ -5,16 +5,15 @@ The agents built from SKILL FILES (concierge/skills/*.md), plus the small code h
                          permission (get_household_taste is hidden from it)
     consensus_agent()    skills/suggest.md: suggestions for one person or several; taste-mcp WITH the extra
                          scope taste-household-read; titles confirmed by check_titles (code)
-    check_titles         a CODE tool: up to 12 search_title calls (4 at a time); only confirmed titles come back
+    check_titles         a CODE tool: up to 12 titles in ONE lookup_titles call to Agent B; only confirmed titles come back
     has_taste()          is taste-mcp configured (i.e. full mode, with a login)?
     logged_in_username() who is logged in, from the login state (code, never a model)
 
 Used by the graph's taste / suggest nodes, and by the team's bridges (concierge.team).
 """
-import asyncio
 import json
 
-from common import config, login
+from common import login
 from concierge import discovery, engine, skills
 
 # Phase 3, Step 7: the Taste and Consensus prompts live in skill files (concierge/skills/*.md), together with
@@ -39,13 +38,13 @@ def consensus_agent(trace: list | None = None) -> engine.Agent:
                               {"check_titles": check_titles_tool(trace)})
 
 
-MAX_TITLES_CHECKED = 12     # was 4 (Phase 3): "give me 10 comedies" got 3-4. Each title = one catalog search.
-PARALLEL_SEARCHES = 4       # at most this many searches at once: 12 at once could trip the API's rate limit
+MAX_TITLES_CHECKED = 12     # was 4 (Phase 3): "give me 10 comedies" got 3-4. Agent B runs them 4 at a time.
 
 
 def check_titles_tool(trace: list | None) -> engine.LocalTool:
-    """A CODE tool: look up several titles at once (in parallel) and return only what the catalog confirms.
-    It opens its own catalog-mcp connection (token: catalog-mcp only). No model is involved."""
+    """A CODE tool: look up several titles at once and return only what the catalog confirms. ONE
+    lookup_titles call to Agent B (it runs the searches, 4 at a time, next to the API key); ids are made
+    playable by concierge.discovery. No model is involved."""
 
     async def check(args: dict) -> str:
         wanted = []
@@ -58,28 +57,6 @@ def check_titles_tool(trace: list | None) -> engine.LocalTool:
         if not wanted:
             raise ValueError(f"titles is empty: give up to {MAX_TITLES_CHECKED} titles, "
                              "e.g. [{\"title\": \"Inception\", \"year\": \"2010\"}]")
-        if config.DISCOVERY_AGENT_URL:
-            return await _check_with_agent_b(wanted)
-        gate = asyncio.Semaphore(PARALLEL_SEARCHES)
-
-        async def search(box, w):
-            async with gate:
-                return await engine.call_traced(box, "search_title", w, trace, "check_titles")
-
-        async with engine.McpToolbox({"catalog": engine.SERVERS["catalog"]}) as box:
-            results = await asyncio.gather(*(search(box, w) for w in wanted))
-        confirmed, not_found, errors = [], [], []
-        for w, (text, is_error) in zip(wanted, results):
-            if is_error:
-                errors.append({"title": w["title"], "error": " ".join(text.split())[:200]})
-                continue
-            matches = json.loads(text).get("matches", [])
-            (confirmed.extend(matches) if matches else not_found.append(w["title"]))
-        return json.dumps({"confirmed": confirmed, "not_found": not_found, "errors": errors})
-
-    async def _check_with_agent_b(wanted: list[dict]) -> str:
-        """Phase 6: ONE lookup_titles call to Agent B (it runs the searches, 4 at a time, next to the API key).
-        The Consensus model gets the same JSON as before. Ids are made playable by concierge.discovery."""
         try:
             items = await discovery.lookup_titles(wanted, trace, "check_titles")
         except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed) as e:

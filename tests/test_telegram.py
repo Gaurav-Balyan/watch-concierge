@@ -171,9 +171,9 @@ def test_a_login_problem_is_explained():
 
 def test_end_to_end_a_question_and_its_answer():
     # The REAL graph.chat_turn: fake catalog + fake TV (dry run), no model, checkpoints in a temporary folder.
-    saved = config.STATE_DIR, agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL
+    saved = config.STATE_DIR, agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL
     config.STATE_DIR = Path(tempfile.mkdtemp())
-    agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL = NoModel, dict(FIXED), "", ""
+    agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL = NoModel, dict(FIXED), ""
     try:
         fake = FakeTelegram()
         http = httpx.AsyncClient(transport=fake.transport)
@@ -182,7 +182,7 @@ def test_end_to_end_a_question_and_its_answer():
         run(bot, message(1, "play Dual Title 2020"))
         run(bot, message(2, "prime"))
     finally:
-        config.STATE_DIR, agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL = saved
+        config.STATE_DIR, agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL = saved
     asked, played = fake.sent()
     assert "Which one would you like?" in asked, asked
     assert "Prime Video" in played and "simulation" in played, played

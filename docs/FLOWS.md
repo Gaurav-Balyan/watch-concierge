@@ -1,5 +1,13 @@
 # How a request flows (Phase 4 end state, plus Phase 5 and ideas 1 and 2a: see the end)
 
+> **Phase 6 (2026-11, Streamwise plan): the catalog is now Agent B**, the Streaming Discovery Agent (its own app and
+> repo, `..\streaming-discovery-agent`, port 8010). Agent A has no catalog-mcp, no Catalog agent and no RapidAPI key
+> any more: wherever this file says `search_title` / `search_youtube` / catalog-mcp / the Catalog agent, read an A2A
+> call to Agent B through `concierge/discovery.py` (`lookup_title`, `search_youtube`, `lookup_titles` for
+> check_titles, `discover` for the Supervisor's `ask_catalog_agent`). Ids become playable only after
+> `discovery.py` validates Agent B's result. Design and decisions: the Streamwise Concierge project docs
+> (`phase6-design.md`, ADR-001 to ADR-009).
+
 Two requests traced end to end through `concierge/graph.py`, in full mode (servers over HTTP, logged in as gaurav,
 `DEVICE_DRY_RUN=0`):
 

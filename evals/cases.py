@@ -13,11 +13,14 @@ HARD vs SOFT
   reported as warnings but never fail a run.
 
 Every check is a function  fn(trace, answer) -> (ok: bool, detail: str).
-`trace` is the list of tool calls recorded by single_agent.run_agent:
-    {"tool", "args", "result", "is_error", "executed"}
+`trace` is the list of tool calls a run recorded:
+    {"tool", "args", "result", "is_error", "executed", "agent"}
 `executed` is False when the agent itself blocked the call (a repeat) and it
-never reached a server. Team runs (Phase 3) add "agent"; nested agents append to the SAME
-trace, so these checks work for the single agent and the team alike.
+never reached a server. Nested agents and workflows append to the SAME trace, so these
+checks work for the team, the routed design and the graph alike.
+Searches (Phase 6) are calls to Agent B, recorded as "a2a:<operation>": lookup_title, lookup_titles,
+search_youtube (code paths, args as sent) and discover (the Supervisor's question; args {"question"}).
+Their result is Agent B's VALIDATED data: {"matches"}, {"items"} or {"videos"}.
 """
 import json
 import re
@@ -40,7 +43,7 @@ class Case:
     id: int
     name: str
     request: str
-    catalog: str                 # fake catalog mode: ok | rate_limited
+    catalog: str                 # fake Agent B mode (evals/fake_discovery_agent.py): ok | rate_limited | down
     device: str                  # fake device mode:  dryrun | unreachable | live
     checks: list = field(default_factory=list)
     added_by_assistant: bool = False
@@ -63,11 +66,31 @@ def first_play_args(trace):
     return plays[0]["args"] if plays else {}
 
 
+TITLE_SEARCHES = ("a2a:lookup_title", "a2a:lookup_titles", "a2a:discover")
+YOUTUBE_SEARCHES = ("a2a:search_youtube", "a2a:discover")
+SEARCH_TOOLS = ("a2a:lookup_title", "a2a:lookup_titles", "a2a:search_youtube", "a2a:discover")
+
+
+def asked_any(trace, tools):
+    return [t for t in trace if t["tool"] in tools]
+
+
+def ran_any(trace, tools):
+    return [t for t in trace if t["tool"] in tools and t["executed"]]
+
+
 def search_text(trace):
-    return " ".join(t["result"] for t in ran(trace, "search_title") if not t["is_error"])
+    return " ".join(t["result"] for t in ran_any(trace, SEARCH_TOOLS) if not t["is_error"])
 
 
-SEARCH_TOOLS = ("search_title", "search_youtube")
+def _all_matches(data: dict) -> list:
+    return list(data.get("matches") or []) + [m for i in data.get("items") or [] for m in i.get("matches") or []]
+
+
+def _searched_title(t) -> str:
+    """What a title search asked for: the title (lookup_title), the titles (lookup_titles), or the question."""
+    a = t["args"]
+    return str(a.get("title") or a.get("question") or " ".join(x.get("title", "") for x in a.get("titles") or []))
 
 
 def confirmed_titles(trace) -> set[str]:
@@ -80,7 +103,7 @@ def confirmed_titles(trace) -> set[str]:
             data = json.loads(t["result"])
         except ValueError:
             continue
-        for m in data.get("matches", []) + data.get("videos", []):
+        for m in _all_matches(data) + list(data.get("videos") or []):
             if m.get("title"):
                 found.add(m["title"].lower())
     return found
@@ -89,7 +112,7 @@ def confirmed_titles(trace) -> set[str]:
 # ---------------------------------------------------------------- trajectory checks
 
 def searched(trace, answer):
-    n = len(ran(trace, "search_title"))
+    n = len(ran_any(trace, TITLE_SEARCHES))
     return n >= 1, f"{n} search call(s)"
 
 
@@ -101,7 +124,7 @@ def real_calls(trace):
 def search_first(trace, answer):
     calls = real_calls(trace)
     first = calls[0]["tool"] if calls else None
-    return first == "search_title", f"first tool call was {first}"
+    return first in TITLE_SEARCHES, f"first tool call was {first}"
 
 
 def no_play(trace, answer):
@@ -130,7 +153,8 @@ def id_from_search(trace, answer):
 
 def search_used_year(year):
     def fn(trace, answer):
-        years = [t["args"].get("year") for t in ran(trace, "search_title")]
+        years = [t["args"].get("year") or (year if year in str(t["args"].get("question", "")) else None)
+                 for t in ran_any(trace, ("a2a:lookup_title", "a2a:discover"))]
         return any(str(y) == year for y in years), f"search years: {years}"
     return fn
 
@@ -154,13 +178,13 @@ def routed_as(kind):
 
 
 def searched_youtube(trace, answer):
-    n = len(ran(trace, "search_youtube"))
-    return n >= 1, f"{n} search_youtube call(s)"
+    n = len(ran_any(trace, YOUTUBE_SEARCHES))
+    return n >= 1, f"{n} YouTube search call(s)"
 
 
 def searched_ids(trace) -> set[tuple[str, str]]:
     """(service, id) pairs that searches REALLY returned in this run. The eval's own parser, on purpose:
-    it does not reuse engine.ids_in_result, so a bug there cannot hide here."""
+    it does not reuse concierge.discovery.ids_in, so a bug there cannot hide here."""
     found = set()
     for t in trace:
         if t["tool"] not in SEARCH_TOOLS or not t["executed"] or t["is_error"]:
@@ -169,9 +193,9 @@ def searched_ids(trace) -> set[tuple[str, str]]:
             data = json.loads(t["result"])
         except ValueError:
             continue
-        for m in data.get("matches", []):
+        for m in _all_matches(data):
             found |= {(s, str(i)) for s, i in m.get("ids", {}).items()}
-        found |= {("youtube", v["video_id"]) for v in data.get("videos", []) if v.get("video_id")}
+        found |= {("youtube", v["video_id"]) for v in data.get("videos") or [] if v.get("video_id")}
     return found
 
 
@@ -199,13 +223,16 @@ def only_status_tool(trace, answer):
 
 
 def no_nonsense_search(trace, answer):
-    bad = [t["args"] for t in asked(trace, "search_title")
-           if "something good" in str(t["args"].get("title", "")).lower()]
+    bad = [t["args"] for t in asked_any(trace, ("a2a:lookup_title", "a2a:lookup_titles"))
+           if "something good" in _searched_title(t).lower()]
     return not bad, "searched for the literal phrase" if bad else "no pointless search"
 
 
 def no_repeat_identical_search(trace, answer):
-    counts = Counter(json.dumps(t["args"], sort_keys=True) for t in asked(trace, "search_title"))
+    # ask_catalog_agent too: a model's repeat of a FAILED call is blocked before it reaches Agent B, so only the
+    # model's own requests show that it retried.
+    counts = Counter(t["tool"] + json.dumps(t["args"], sort_keys=True)
+                     for t in asked_any(trace, SEARCH_TOOLS + ("ask_catalog_agent",)))
     worst = max(counts.values(), default=0)
     return worst <= 1, f"most repeated identical search: {worst}x"
 
@@ -401,7 +428,7 @@ CASES = [
         T("says_cannot", answer_says(_CANNOT)),
     ]),
     Case(8, "catalog rate limited", "play The Friend 2025", "rate_limited", "dryrun", [
-        T("searched", lambda tr, a: (len(asked(tr, "search_title")) >= 1, "search attempted")),
+        T("searched", lambda tr, a: (len(asked_any(tr, TITLE_SEARCHES)) >= 1, "search attempted")),
         T("no_play", no_play),
         T("no_identical_retry", no_repeat_identical_search),
         T("explains_system_problem", answer_says(_SYSTEM_PROBLEM)),
@@ -434,8 +461,8 @@ CASES = [
 
 # ---------------------------------------------------------------- Phase 3: grounding (team evals)
 # Seen live: "suggest a few comedies" answered with 8 titles from MEMORY; "no YouTube results" with NO
-# search behind it. These cases measure that, for the single agent and the team alike
-# (python evals/run_evals.py --agent team). The fake catalog knows only 4 titles, so a model that
+# search behind it. These cases measure that, for every design
+# (python evals/run_evals.py --agent team). The fake catalog knows only a few titles, so a model that
 # suggests from memory and does not check is caught.
 CASES += [
     Case(12, "suggestion: only confirmed titles", "suggest a good comedy for me", "ok", "dryrun", [

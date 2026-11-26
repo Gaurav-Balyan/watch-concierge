@@ -15,7 +15,7 @@ HOW IT WORKS (the concept)
        the redirect cannot use it: they do not have the verifier (that is PKCE).
     5. We keep only the REFRESH token, in .login.json (git-ignored). Before each
        call to an MCP server, the agent trades it for a short-lived ACCESS token
-       narrowed to that one server, e.g. scope "openid catalog-mcp" -> aud catalog-mcp.
+       narrowed to that one server, e.g. scope "openid device-mcp" -> aud device-mcp.
 
 The agent uses access_token_for(audience). If nobody is logged in, it says so.
 """
@@ -42,7 +42,7 @@ REDIRECT_URI = "http://127.0.0.1:8765/callback"
 # Phase 3: taste-household-read is asked for at LOGIN so that a later refresh may include it
 # (a refresh can only NARROW what the login granted, never widen it). Only the Consensus agent's
 # token actually carries it: access_token_for(..., extra_scopes=[...]).
-LOGIN_SCOPE = "openid catalog-mcp device-mcp taste-mcp taste-household-read"
+LOGIN_SCOPE = "openid device-mcp taste-mcp taste-household-read"   # catalog-mcp: gone (Phase 6, Agent B)
 STATE_FILE = config.BASE_DIR / ".login.json"
 LOGIN_TIMEOUT = 180   # seconds to finish signing in in the browser
 
@@ -120,7 +120,7 @@ def load_login() -> dict | None:
 
 
 def access_token_for(audience: str, extra_scopes: tuple[str, ...] = ()) -> str:
-    """A fresh access token usable ONLY at `audience` (e.g. 'catalog-mcp').
+    """A fresh access token usable ONLY at `audience` (e.g. 'device-mcp').
     extra_scopes: permissions on top of the audience, e.g. ('taste-household-read',).
 
     Uses the saved refresh token and asks for a narrower scope than at login.

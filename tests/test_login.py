@@ -17,11 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import kc_browser
-import pytest
 from common import login
 from common.auth import AuthError, TokenVerifier
 from test_auth import GAURAV, MISHIKA, Skip, keycloak_token
-from test_catalog_http import URL, catalog_server, last_auth_log_line
 
 login.STATE_FILE = Path(tempfile.mkdtemp()) / ".login.json"   # never your real login
 
@@ -38,7 +36,7 @@ def fresh_login(username, password=None, open_browser=None):
 
 def accepted_at(token):
     ok = []
-    for aud in ("catalog-mcp", "device-mcp", "taste-mcp"):
+    for aud in ("catalog-mcp", "device-mcp", "taste-mcp"):     # catalog-mcp: gone since Phase 6, must stay refused
         try:
             TokenVerifier(aud).verify(token)
             ok.append(aud)
@@ -70,10 +68,23 @@ def test_login_saves_who_logged_in():
 def test_each_access_token_opens_exactly_one_server():
     need_keycloak()
     fresh_login("gaurav")
-    for aud in ("catalog-mcp", "device-mcp", "taste-mcp"):
+    for aud in ("device-mcp", "taste-mcp"):
         token = login.access_token_for(aud)
         assert accepted_at(token) == [aud], (aud, accepted_at(token))
         assert TokenVerifier(aud).verify(token).user_id == GAURAV
+
+
+def test_a_person_can_no_longer_get_a_catalog_token():
+    # Phase 6: the catalog is Agent B, reached with Agent A's SERVICE identity, never a person's token.
+    # The catalog-mcp scope is gone from the realm, so a person's login cannot ask for it.
+    need_keycloak()
+    fresh_login("gaurav")
+    try:
+        login.access_token_for("catalog-mcp")
+    except login.LoginError as e:
+        assert "invalid_scope" in str(e) or "Invalid scopes" in str(e), e
+        return
+    raise AssertionError("a person still gets a catalog-mcp token; remove the scope from the realm")
 
 
 def test_wrong_password_logs_nobody_in():
@@ -148,7 +159,7 @@ def test_logout_ends_the_session_at_keycloak():
     assert not login.STATE_FILE.exists()
     try:
         login._post_token({"grant_type": "refresh_token", "client_id": login.CLIENT_ID,
-                           "refresh_token": old_refresh, "scope": "openid catalog-mcp"})
+                           "refresh_token": old_refresh, "scope": "openid device-mcp"})
     except login.LoginError as e:
         assert "invalid_grant" in str(e), e
         return
@@ -159,28 +170,11 @@ def test_no_login_gives_a_clear_message():
     if login.STATE_FILE.exists():
         login.STATE_FILE.unlink()
     try:
-        login.access_token_for("catalog-mcp")
+        login.access_token_for("device-mcp")
     except login.LoginError as e:
         assert "python -m common.login" in str(e)
         return
     raise AssertionError("got a token with nobody logged in")
-
-
-@pytest.mark.legacy_catalog                         # catalog-mcp goes in 6d
-def test_agent_reaches_catalog_over_http_as_the_logged_in_person():
-    need_keycloak()
-    from concierge import engine as agent
-    fresh_login("mishika")
-
-    async def discover():
-        async with agent.McpToolbox({"catalog": URL}) as toolbox:
-            return [t["function"]["name"] for t in toolbox.tools], toolbox.transports["catalog"]
-
-    with catalog_server():
-        names, transport = asyncio.run(discover())
-        assert names == ["search_title", "search_youtube"], names
-        assert transport == "http, as mishika", transport
-        assert "accepted for mishika" in last_auth_log_line()
 
 
 # ----------------------------------------------------------------- runner

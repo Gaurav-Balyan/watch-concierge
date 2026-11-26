@@ -7,7 +7,8 @@ Phase 4 resilience: each pattern, and a FAILURE DRILL that proves it (break thin
                  resume runs the play node again, and the idempotency key stops a second launch
     idempotency  the key is hidden from the model; same request = first result back; a different
                  title in the same request is refused; a NEW request may play the same title again
-    retry/breaker/cache, fast TV check, token refresh: further below
+    retry, node retry after a dead server, fast TV check, token refresh: further below
+    (the catalog's cache, retries and circuit breaker are Agent B's since Phase 6)
 
 No Groq key, no Keycloak, no TV. Run:  python tests/test_resilience.py   (or: python -m pytest tests)
 """
@@ -21,8 +22,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,7 +37,7 @@ from test_graph import FakeSkillAgent
 from test_routing import FRIEND
 
 ROOT = Path(__file__).resolve().parent.parent
-LIVE = {"device": "evals/srv_device_live.py"}        # Phase 6: the catalog is (a fake) Agent B, conftest.py
+LIVE = {"device": "evals/srv_device_live.py"}        # the catalog is (a fake) Agent B: tests/conftest.py
 LAUNCHES = EVAL_STATE / "launches.log"
 
 
@@ -191,142 +190,13 @@ def test_retry_backs_off_with_jitter_and_only_for_transient_errors():
     assert calls[0] == 1 and waits == []                                  # not transient: no retry
 
 
-# ----------------------------------------------------------------- the catalog: cache, breaker, stale
-import httpx  # noqa: E402
-
-from servers.catalog import server as catalog_mcp  # noqa: E402
-from servers.catalog import lookup  # noqa: E402
-
-
-def http_error(status):
-    request = httpx.Request("GET", "https://example.invalid/search")
-    return httpx.HTTPStatusError(f"{status}", request=request, response=httpx.Response(status, request=request))
-
-
-class FakeApi:
-    """Stands in for the RapidAPI call: a script of results / errors, and a count of real calls."""
-    def __init__(self, *script):
-        self.script, self.calls = list(script), 0
-
-    async def __call__(self, title):
-        self.calls += 1
-        item = self.script.pop(0) if len(self.script) > 1 else self.script[0]
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-
-@contextlib.contextmanager
-def catalog(api, **settings):
-    keys = ("STATE_DIR", "CATALOG_BACKOFF", "CATALOG_CACHE_TTL", "CATALOG_STALE_MAX", "CATALOG_BREAKER_RESET")
-    saved = {k: getattr(config, k) for k in keys}, lookup._api_search, lookup._stores
-    config.STATE_DIR, config.CATALOG_BACKOFF = Path(tempfile.mkdtemp()), 0.01
-    for k, v in settings.items():
-        setattr(config, k, v)
-    lookup._api_search, lookup._stores = api, None
-    try:
-        with contextlib.redirect_stderr(io.StringIO()):
-            yield
-    finally:
-        for k, v in saved[0].items():
-            setattr(config, k, v)
-        lookup._api_search, lookup._stores = saved[1], saved[2]
-
-
-SHOWS = [{"title": "The Friend", "releaseYear": 2025, "streamingOptions": {"in": [
-    {"service": {"id": "netflix"}, "link": "https://www.netflix.com/title/82182295"}]}}]
-
-
-@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
-def test_transient_errors_are_retried_then_cached():
-    api = FakeApi(http_error(503), httpx.ConnectTimeout("slow"), SHOWS)
-    with catalog(api):
-        first = asyncio.run(lookup.find_title("The Friend"))
-        again = asyncio.run(lookup.find_title("the  FRIEND", "2025"))      # same key: from the cache
-    assert api.calls == 3 and first == again and first[0].ids == {"netflix": FRIEND}
-
-
-@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
-def test_a_rate_limit_without_a_short_retry_after_is_not_retried():
-    api = FakeApi(http_error(429))
-    with catalog(api):
-        try:
-            asyncio.run(lookup.find_title("The Friend"))
-        except httpx.HTTPStatusError:
-            pass
-    assert api.calls == 1                     # RapidAPI quotas are monthly: an instant retry only burns quota
-
-
-@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
-def test_breaker_opens_after_repeated_failures_and_fails_fast():
-    api = FakeApi(httpx.ConnectError("down"))
-    with catalog(api):
-        for _ in range(config.CATALOG_BREAKER_FAILURES):
-            try:
-                asyncio.run(lookup.find_title("The Friend"))
-            except httpx.ConnectError:
-                pass
-        calls_before = api.calls
-        try:
-            asyncio.run(lookup.find_title("The Friend"))
-            raise AssertionError("the breaker should be open")
-        except resilience.CircuitOpen as e:
-            open_error = e
-        try:
-            asyncio.run(catalog_mcp.search_title("The Friend"))
-        except Exception as e:  # noqa: BLE001   the tool's ToolError
-            tool_error = str(e)
-    assert calls_before == config.CATALOG_BREAKER_FAILURES * config.CATALOG_RETRIES
-    assert api.calls == calls_before                                      # open: NO call at all
-    assert open_error.retry_in > 0
-    assert "CATALOG_UNAVAILABLE" in tool_error and "not a missing title" in tool_error
-
-
-@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
-def test_breaker_half_open_lets_one_call_through():
-    now = [1000.0]
-    b = resilience.CircuitBreaker("x", Path(tempfile.mkdtemp()) / "b.sqlite", failures=2, reset_after=60,
-                                  clock=lambda: now[0])
-
-    async def fail():
-        raise OSError("down")
-
-    async def ok():
-        return "ok"
-    for _ in range(2):
-        try:
-            asyncio.run(b.call(fail))
-        except OSError:
-            pass
-    assert b.state()[0] == "open"
-    now[0] += 61
-    assert b.state()[0] == "half_open"
-    try:
-        asyncio.run(b.call(fail))                    # the trial call fails: open again AT ONCE
-    except OSError:
-        pass
-    assert b.state()[0] == "open"
-    now[0] += 61
-    assert asyncio.run(b.call(ok)) == "ok" and b.state()[0] == "closed"
-
-
-@pytest.mark.legacy_catalog       # Agent A's own catalog: Agent B has these now
-def test_when_the_api_is_down_an_older_cached_answer_is_used():
-    api = FakeApi(SHOWS, httpx.ConnectError("down"))
-    with catalog(api, CATALOG_CACHE_TTL=0):              # nothing counts as fresh: always ask the API
-        live = asyncio.run(lookup.find_title("The Friend"))
-        stale = asyncio.run(lookup.find_title("The Friend"))    # API down: the stale copy
-    assert api.calls == 1 + config.CATALOG_RETRIES and live == stale
-
-
 # ----------------------------------------------------------------- a server that dies: the node is retried
-@pytest.mark.legacy_catalog       # the play node no longer starts a catalog server (6d: a device-mcp version)
+# (The catalog's cache, retries and circuit breaker moved to Agent B in Phase 6, with their tests.)
 def test_a_workflow_node_is_retried_when_its_server_died():
-    (EVAL_STATE / "flaky_catalog_starts").unlink(missing_ok=True)
+    (EVAL_STATE / "flaky_device_starts").unlink(missing_ok=True)
     from test_graph import run
-    answer, trace = run("play The Friend 2025",
-                        servers={"catalog": "evals/srv_catalog_flaky.py", "device": "evals/srv_device_dryrun.py"})
-    starts = int((EVAL_STATE / "flaky_catalog_starts").read_text())
+    answer, trace = run("play The Friend 2025", servers={"device": "evals/srv_device_flaky.py"})
+    starts = int((EVAL_STATE / "flaky_device_starts").read_text())
     assert starts == 2 and "simulation" in answer, (starts, answer)
 
 

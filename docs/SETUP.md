@@ -2,7 +2,7 @@
 
 Windows + PowerShell. Every command runs from the project folder:
 ```powershell
-cd "D:\Gaurav Balyan\AI Agents\Watch Concierge"
+cd "D:\Gaurav Balyan\AI Agents\Streamwise\Watch Concierge"
 conda activate watch-concierge
 ```
 
@@ -12,20 +12,20 @@ conda activate watch-concierge
 |---|---|---|---|
 | Keycloak | Login. Issues the tokens the servers check | Docker container `keycloak` | 8080 |
 | Postgres | Each person's likes, dislikes and watch history | Docker container `household-db` | 5433 |
-| `python -m servers.catalog.server --http` | `search_title`: where a title streams in India | its own window | 8001 |
+| **Agent B** (`python -m discovery_agent`, repo `..\streaming-discovery-agent`, env `discovery-agent`) | The catalog (Phase 6): where a title streams in India, YouTube search. Its own app, reached over A2A with Agent A's service token | its own window | 8010 |
 | `python -m servers.device.server --http` | `tv_status`, `play_title`: controls the TV | its own window | 8002 |
 | `python -m servers.taste.server --http` | `get_my_taste`, `remember_taste`, … | its own window | 8003 |
-| `python -m servers.catalog_agent.server` | OPTIONAL (A2A, idea 2): the Catalog agent in its own process. Only with `CATALOG_AGENT_URL` set; not needed to watch anything | its own window | 8004 |
 | `common/login.py` | Signs one person in (browser), keeps the login in `.login.json` | when needed | 8765 (briefly) |
 | `concierge/team.py` | The team (Phase 3): Supervisor + specialists; the graph's fallback | your window | |
-| `baselines/` | The single agent and the hand-written router: kept only as eval baselines | your window | |
+| `baselines/` | The hand-written router (`routed.py`): kept only as an eval baseline | your window | |
 | `concierge/graph.py` | **Use this one** (Phase 4): the router + workflows + skills + team as a durable LangGraph graph | your window | |
 | Jaeger (optional) | Shows traces: who did what, how long it took | Docker container `jaeger` | 16686 (UI), 4318 |
 
 There are two ways to run the agent:
 - **Full mode** (everything over HTTP, with login): per-person data and TV profiles. This guide's default.
-- **Quick mode** (no Docker, no login): the agent starts catalog and device itself over stdio. There are no
-  taste tools, and the TV uses whichever profile is highlighted. Use it for a quick test, or when Docker isn't running.
+- **Quick mode** (no login): the agent starts the device server itself over stdio. There are no taste tools, and
+  the TV uses whichever profile is highlighted. Agent B (and the Keycloak container, for its service token) is
+  still needed for any search.
 
 ---
 
@@ -52,14 +52,14 @@ Fill in at least:
 | Key | What |
 |---|---|
 | `TV_IP`, `TV_MAC` | The TV's address and MAC address. Find them in the TV's network settings, or on your router. |
-| `RAPIDAPI_KEY` | Streaming Availability API key (RapidAPI) |
+| `DISCOVERY_AGENT_URL` | Agent B, the catalog: `http://127.0.0.1:8010` (the RapidAPI key lives in Agent B's own `.env`) |
+| `DISCOVERY_CLIENT_SECRET` | Agent A's service identity for Agent B: `concierge-agent-dev-secret` (the realm file's dev value) |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Groq key and model. `python -m tools.groq_models` lists the models (baseline: `openai/gpt-oss-120b`) |
 | `DEVICE_DRY_RUN` | `1` = never touch the TV (safe); `0` = really control it |
 | `PRIME_PRESS_PLAY` | `1` = also press Play on Prime (verified on subscription titles) |
 
-For **full mode**, also add these three lines so the agent always uses the servers over HTTP:
+For **full mode**, also add these two lines so the agent always uses the servers over HTTP:
 ```
-CATALOG_MCP_URL=http://127.0.0.1:8001/mcp
 DEVICE_MCP_URL=http://127.0.0.1:8002/mcp
 TASTE_MCP_URL=http://127.0.0.1:8003/mcp
 ```
@@ -117,27 +117,26 @@ you go a day without using the agent, or for 7 days at most.
 .\start-concierge.ps1
 ```
 It starts both containers (and Jaeger if it exists), waits for Keycloak, opens one window per server and shows
-who is logged in. With `CATALOG_AGENT_URL` set in `.env` it also opens the catalog-agent window (A2A, optional).
+who is logged in. If Agent B is not running yet, it opens its window too (from `..\streaming-discovery-agent`).
 The first time, Windows may refuse to run a downloaded script. If so, run this once:
 `Unblock-File .\start-concierge.ps1`, and if needed `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 ### 2.2 Start: by hand (what the script does)
 | Window | Commands (after `cd` + `conda activate watch-concierge`) |
 |---|---|
-| 1 | `docker start keycloak household-db`, wait about 20 s, then `python -m servers.catalog.server --http` |
+| 1 | `docker start keycloak household-db`, wait about 20 s, then Agent B: `cd ..\streaming-discovery-agent`, `conda activate discovery-agent`, `python -m discovery_agent` |
 | 2 | `python -m servers.device.server --http` (its first line says `LIVE` or `DRY RUN`) |
 | 3 | `python -m servers.taste.server --http` |
 | 4 | `python -m common.login --status`, then the agent (below) |
 
 ### 2.3 Use it (window 4)
 ```powershell
-python -m baselines.single_agent --tools                                    # every tool should say (http, as <person>)
-python -m baselines.single_agent "play The Friend 2025"
-python -m baselines.single_agent "I don't like horror"
-python -m baselines.single_agent "what do you know about my taste?"
-python -m baselines.single_agent "is the TV on?"
+python -m concierge.graph "play The Friend 2025"
+python -m concierge.graph "I don't like horror"
+python -m concierge.graph "is the TV on?"
 ```
-The same requests through the team (Phase 3). Each agent's lines are tagged `[supervisor]`, `[catalog]`, `[taste]`:
+The team alone (Phase 3; since Phase 6 its catalog is Agent B). Each agent's lines are tagged `[supervisor]`, `[taste]`;
+Agent B's calls show as `>>> asking Agent B (discover) over A2A`:
 ```powershell
 python -m concierge.team --tools                              # each agent's toolbox: no overlap
 python -m concierge.team "play The Friend 2025"
@@ -165,8 +164,8 @@ python -m concierge.graph --draw                         # the graph's shape (Me
 ("actually, is the tv on?") closes the question first. After a suggestion, "play the first one" works: the team
 reads the last 3 turns. Outside chat, a paused request shows as `WAITING` in `--pending`; answer it with
 `python -m concierge.graph --reply <id> "prime"`.
-Phase 4 keeps small state files in `.state\` (git-ignored): checkpoints, the TV's idempotency records, the
-catalog cache and circuit breaker. Deleting the folder is safe (you lose unfinished requests and the cache).
+Phase 4 keeps small state files in `.state\` (git-ignored): checkpoints and the TV's idempotency records (the
+catalog cache and circuit breaker are Agent B's). Deleting the folder is safe (you lose unfinished requests).
 
 The TV uses the logged-in person's profile (Netflix: Gaurav 3, Mishika 4; Prime: Gaurav 1, Mishika 3).
 Mishika's Netflix profile is a Kids profile, so Netflix blocks mature titles there.
@@ -217,57 +216,59 @@ Every cross-person read is in the audit log:
 `docker exec household-db psql -U postgres -d household -c "select * from household_reads order by id desc limit 10"`
 
 ## 3. Quick mode (no Docker, no login)
-Comment out the three `*_MCP_URL` lines in `.env`, then run `python -m baselines.single_agent "play The Friend 2025"`. The agent starts
-catalog and device itself. There are no taste tools, and the TV uses the highlighted profile.
-`python -m concierge.graph "play The Friend 2025"` also works in quick mode (no login: no taste, highlighted profile).
+Comment out the two `*_MCP_URL` lines in `.env`, then run `python -m concierge.graph "play The Friend 2025"`. The agent
+starts the device server itself; searches still go to Agent B. There are no taste tools, and the TV uses the
+highlighted profile.
 `tools/cli.py` is only for pairing and tuning the TV (`python -m tools.cli` lists its commands).
 
 ---
 
 ## 4. Tests and evals
 Full suite (Keycloak and Postgres running; the servers are started by the tests themselves, in DRY RUN).
-**Close your three server windows first**: the tests start their own copies on the same ports (using the test
-database), and stop with `Port 800x is already in use` if yours are running.
+**Close your device and taste server windows first**: the tests start their own copies on the same ports (using
+the test database), and stop with `Port 800x is already in use` if yours are running. Agent B may stay up: every
+test talks to a FAKE Agent B in-process (`tests/conftest.py`).
 ```powershell
 python tests\test_auth.py          # 17  tokens: audience, expiry, forged and edited tokens
-python tests\test_catalog_http.py  #  6  catalog refuses wrong tokens
 python tests\test_login.py         #  9  PKCE login, logout, one token per server
-python tests\test_device_http.py   #  6  a catalog token cannot control the TV; profiles per person
+python tests\test_device_http.py   #  6  Agent B's (or any other) token cannot control the TV; profiles per person
 python tests\test_taste_http.py    # 13  Mishika cannot read Gaurav's data (server + database)
 python tests\test_profiles.py      #  6  offline: exact TV key presses per person
 python tests\test_agent_recovery.py #  4  offline: Groq-rejected tool calls do not crash the agent
 python tests\test_agent_loop.py     #  7  offline: record_watch is wired in by code, never by the model
-python tests\test_multi_agent.py    # 15  the team: handoffs, each agent's tools and tokens, whose taste
+python tests\test_multi_agent.py    #     the team: handoff to Agent B, each agent's tools and tokens, whose taste
 python tests\test_tracing.py        #  7  spans: one trace per request, nesting, no tokens in spans
 python tests\test_household.py      # 10  household read: permission, consent, no history, audit, agents
 python tests\test_routing.py        # 33  offline: router, workflow policies (0 model calls), skills
 python tests\test_graph.py          # 11  offline: the graph = baselines/routed.py (parity), its edges, node spans
-python tests\test_resilience.py     # 21  offline: crash + resume, idempotency, retry, breaker, cache, TV, 401
+python tests\test_resilience.py     #     offline: crash + resume, idempotency, retry, node retry, TV, 401
 python tests\test_injection.py      #  7  offline: prompt injection: an id no search returned is blocked; taste hears only you
 python tests\test_conversation.py   # 16  offline: pause/resume on a question, answer or new request, message memory
-python tests\test_a2a.py            #  6  offline: the Catalog agent over A2A (card, task, provenance across the hop)
+python tests\test_discovery_client.py # offline: the Agent B client: tokens, deadlines, all-or-nothing validation
+python tests\test_discovery_seams.py  # offline: play, song, check_titles and the team, each through Agent B
 ```
-Or all at once (202 tests, incl. test_telegram.py's 8): `python -m pytest tests` (pytest comes with `requirements.txt`). Use `python -m pytest`,
+Run them with pytest (they need `tests/conftest.py`, which puts the fake Agent B behind every test). All at once: `python -m pytest tests` (pytest comes with `requirements.txt`). Use `python -m pytest`,
 not plain `pytest`: plain `pytest` can pick up Anaconda's base Python, which has none of the project's
 packages (`No module named 'groq'`). If Keycloak or Postgres is down, those tests show SKIP.
 
-Evals (quick mode, real Groq model, fake TV and catalog):
+Evals (real Groq model, fake TV and fake Agent B):
 ```powershell
 python evals\selftest.py
-python evals\run_evals.py --reps 3 --label myrun
+python evals\run_evals.py --reps 3 --label myrun                 # the graph (default)
 python evals\run_evals.py --compare evals\results\<a>.json evals\results\<b>.json
 python evals\run_evals.py --agent team --reps 3 --label team    # Phase 3: the team, same cases
 python evals\run_evals.py --agent routed --reps 3 --label routed  # Phase 3, Step 7: router + workflows
 python evals\run_evals.py --agent graph --reps 3 --label graph    # Phase 4: the graph (the day-to-day entry)
 ```
-Failure drills (Phase 4; no Groq, no TV, no RapidAPI, about a minute): break one thing on purpose and see what the
+Failure drills (Phase 4; no Groq, no TV, no Agent B, about a minute): break one thing on purpose and see what the
 person is told, how long it took, and that nothing launched twice.
 ```powershell
 python evals\drills.py
 ```
-`--agent team` runs the Supervisor + Catalog agent on the same fake servers (no taste, no login). Each run also
-reports MODEL CALLS, so the team's cost shows next to its pass rate. A team run makes roughly twice as many Groq
-calls: add `--delay 2` if you hit rate limits.
+`--agent team` runs the Supervisor on the same fakes (no taste, no login). Each run also reports Agent A's MODEL
+CALLS, so the team's cost shows next to its pass rate (Agent B's own model calls are not counted here). Add
+`--delay 2` if you hit rate limits. The Phase 1-2 single agent (`--agent single`) was retired in Phase 6 with Agent A's
+catalog-mcp; its saved results in `evals\results\` can still be compared.
 
 ---
 
@@ -285,8 +286,8 @@ In `.env`: `TRACING=print,jaeger`. Start with `DEVICE_DRY_RUN=1`. Close and reop
 
 | # | Do | Expect | Look at |
 |---|---|---|---|
-| 1 | `python -m concierge.graph "play The Friend 2025"` (dry run) | "only a simulation", 0 model calls | printed tree: `graph` > `node route` > `node play` > `execute_tool search_title`, `play_title`; `connect` spans show `aud=catalog-mcp` / `aud=device-mcp` |
-| 2 | Same request again | same answer | Jaeger, service `catalog-mcp`: the 2nd search span has `catalog.source=cache` (no RapidAPI call) |
+| 1 | `python -m concierge.graph "play The Friend 2025"` (dry run) | "only a simulation", 0 model calls | printed tree: `graph` > `node route` > `a2a discovery lookup_title`, `node play` > `execute_tool play_title`; the `connect` span shows `aud=device-mcp` |
+| 2 | Same request again | same answer | Agent B's window: a second `lookup_title` line, outcome ok (its cache answers: no RapidAPI call) |
 | 3 | Set `DEVICE_DRY_RUN=0`, restart the device window. **TV ON.** `python -m concierge.graph "play The Friend 2025"` | the title opens on **Gaurav's** Netflix profile | trace: `tv network check` with `tv.answered_after_s` ~0; **no** `tv wait after wake` span. Each `tv wait netflix ...` span has `tv.ready_after_s`: write these down |
 | 4 | **TV in standby** (remote off, wait 1 min). Same request | the TV wakes and the title opens | `tv.answered_after_s` must be under 25. If you get "no answer within 25s", raise `TV_WAKE_WINDOW` in `.env` |
 | 5 | **TV fully off** (power at the wall) | in about 25 s: "The TV didn't respond ... Nothing was launched" | the `tv network check` span ends with `tv.outcome=no answer` |
@@ -329,7 +330,7 @@ being in front does not mean its picker is drawn yet).
 | `Groq REJECTED the model's tool call` | Normal. The model sent bad arguments; the agent tells it why and it retries. |
 | `TV_UNREACHABLE` | The TV is off or asleep beyond wake-on-LAN, or `TV_IP` is wrong. Check `logs\device_mcp.log`. |
 | `TV_UNREACHABLE: no answer on the network within 25s` but the TV was in standby | Phase 4 gives up early. Raise `TV_WAKE_WINDOW` in `.env` (the trace's `tv network check` span shows how long it took when it worked). |
-| `CATALOG_UNAVAILABLE ... paused for Ns` | The catalog API failed several times in a row, so the circuit breaker paused it (`CATALOG_BREAKER_RESET`, default 60 s). Wait, or delete `.state\catalog.sqlite`. |
+| "I couldn't look that up right now: the catalog service had a problem" | Agent B is not running, refused Agent A's token, or its provider failed. Check its window (`python -m discovery_agent`), `DISCOVERY_AGENT_URL` and `DISCOVERY_CLIENT_SECRET` in `.env`. |
 | `UNKNOWN_STATE: an earlier attempt of this same request started...` | A resumed request whose play was cut off mid-action. Look at the TV; ask again (a NEW request) if nothing opened. |
 | `[chaos] CHAOS_CRASH=...` | A failure drill setting is in your environment or `.env`. Remove `CHAOS_CRASH`. |
 | Nothing happens on the TV, result says `dry_run` | `DEVICE_DRY_RUN=1` in `.env`. Set `0`, then restart `servers/device/server.py`. |

@@ -1,9 +1,9 @@
 """
 device-mcp over HTTP: only a device-mcp token may reach the TV (Phase 2, Step 7).
 
-This is the plan's rule "the Catalog agent must not be able to control the TV",
-enforced by the network, not by the agent behaving well: a catalog-mcp token is
-refused with 401 before any TV code runs.
+This is the plan's rule "the catalog side must not be able to control the TV",
+enforced by the network, not by the agent behaving well: Agent A's service token for
+Agent B (and any other server's token) is refused with 401 before any TV code runs.
 
 The server is started with DEVICE_DRY_RUN=1, so the TV is never touched.
 Needs Keycloak running (skipped otherwise).
@@ -25,8 +25,8 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 
 from common import config
-from test_auth import Skip, keycloak_token
-from test_catalog_http import http_server, last_auth_log_line, post_initialize
+from test_auth import Skip, keycloak_token, service_token
+from mcp_http import http_server, last_auth_log_line, post_initialize
 
 URL = f"http://127.0.0.1:{config.DEVICE_MCP_PORT}/mcp"
 SERVER_LOG = config.BASE_DIR / "logs" / "test_device_http.log"
@@ -58,10 +58,10 @@ def test_no_token_is_refused():
     assert post_initialize(None, URL)[0] == 401
 
 
-def test_catalog_token_cannot_control_the_tv():
-    # THE Phase 2 rule. Same person, valid login, valid signature: still refused,
-    # because this token was issued for the catalog, not for the TV.
-    assert "WRONG_AUDIENCE" in refused_because(keycloak_token("gaurav", "openid catalog-mcp"))
+def test_the_catalog_token_cannot_control_the_tv():
+    # THE Phase 2 rule, Phase 6 edition: valid issuer, valid signature, still refused, because this
+    # token was issued for Agent B (the catalog), not for the TV.
+    assert "WRONG_AUDIENCE" in refused_because(service_token())
 
 
 def test_taste_token_cannot_control_the_tv():
@@ -69,7 +69,7 @@ def test_taste_token_cannot_control_the_tv():
 
 
 def test_token_for_all_other_servers_still_cannot():
-    token = keycloak_token("gaurav", "openid catalog-mcp taste-mcp")
+    token = keycloak_token("gaurav", "openid taste-mcp taste-household-read")
     assert "WRONG_AUDIENCE" in refused_because(token)
 
 

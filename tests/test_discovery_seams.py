@@ -1,14 +1,13 @@
 """
-Phase 6b: Agent A's four catalog seams with DISCOVERY_AGENT_URL set, against a fake Agent B
-(evals/fake_discovery_agent.py, answering from the same fixtures as the old fake catalog).
+Phase 6: Agent A's four catalog seams, against a fake Agent B
+(evals/fake_discovery_agent.py, answering from the fixtures the old fake catalog used).
 
     seam 1 PLAY      workflows.play_title -> a2a:lookup_title, decide (code), play_title
     seam 2 SONG      workflows.play_song  -> a2a:search_youtube, play the first video
     seam 3 check     skill_agents.check_titles -> ONE a2a:lookup_titles
     seam 4 team      Supervisor's ask_catalog_agent -> a2a:discover
 
-Agent A's own catalog is NOT configured here (SERVERS has only the fake TV), so any leftover direct catalog
-call would fail the test. No model is called by the workflows (a model that raises proves it).
+SERVERS has only the fake TV, so a direct catalog call could not even be made. No model is called by the workflows (a model that raises proves it).
 """
 import asyncio
 import contextlib
@@ -38,13 +37,13 @@ TV_ONLY = {"device": "evals/srv_device_dryrun.py"}
 
 @contextlib.contextmanager
 def world(mode="ok", model=NoModel):
-    saved = agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL
-    agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL = model, dict(TV_ONLY), "", ""
+    saved = agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL
+    agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL = model, dict(TV_ONLY), ""
     try:
         with fakeb.agent_b(mode) as fake, contextlib.redirect_stdout(io.StringIO()):
             yield fake
     finally:
-        agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL = saved
+        agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL = saved
 
 
 def ask(request, mode="ok"):
@@ -210,9 +209,4 @@ def test_agent_b_down_is_a_tool_error_the_supervisor_can_explain():
 
 
 # ---------------------------------------------------------------- the flag
-@pytest.mark.legacy_catalog                 # conftest.py empties DISCOVERY_AGENT_URL for this one
-def test_without_the_flag_nothing_calls_agent_b():
-    """DISCOVERY_AGENT_URL empty: the old catalog path, no A2A call (removed in 6d)."""
-    from test_routing import run
-    _, trace = run("play The Friend 2025", {"catalog": "evals/srv_catalog_ok.py", "device": "evals/srv_device_dryrun.py"})
-    assert tools(trace) == ["search_title", "play_title"]
+

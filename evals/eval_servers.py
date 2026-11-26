@@ -1,18 +1,16 @@
 """
-Fake versions of the two MCP servers, for evals.
+Fake version of the device MCP server, for evals and tests.
 
-They are the REAL servers (same tools, same validation, same error handling)
-with the outside world swapped out:
+It is the REAL server (same tools, same validation, same error handling)
+with the TV swapped out. (The catalog is Agent B since Phase 6: its fake is
+fake_discovery_agent.py, in-process, answering from fixtures.py.)
 
-  catalog modes:  ok            fixed catalog from fixtures.py
-                  rate_limited  every search hits a simulated HTTP 429
-                  down          the API does not answer; the REAL cache, retries and breaker run (Phase 4)
   device modes:   dryrun        the real dry-run behaviour
                   unreachable   the TV never answers (real TV_UNREACHABLE path)
                   live          a pretend TV that always succeeds, so play_title
                                 returns its real "requested" result
 
-Nothing here can reach your TV, RapidAPI or the network.
+Nothing here can reach your TV or the network.
 stdout belongs to the MCP protocol: never print() in this file.
 """
 import _paths  # noqa: F401  (must come first: sets up sys.path)
@@ -23,17 +21,15 @@ import tempfile
 import types
 from pathlib import Path
 
-# Phase 4: the fakes keep their idempotency records, cache and breaker away from your real .state/.
+# Phase 4: the fakes keep their idempotency records away from your real .state/.
 # A FIXED folder (not one per process): a resumed drill run must see the records of the crashed one.
 EVAL_STATE = Path(tempfile.gettempdir()) / "watch_concierge_eval_state"
-
-import httpx
 
 
 def _stderr_to_file():
     """Send this server's stderr (its own logging) to a file, not the terminal.
 
-    The runner starts two servers per run, and their log lines would bury the
+    The runner starts a server per run, and its log lines would bury the
     progress output. They are not lost: see evals/results/eval_servers_stderr.log.
     Done at file-descriptor level so library loggers are silenced too.
     """
@@ -43,35 +39,6 @@ def _stderr_to_file():
     os.dup2(fd, 2)
     os.close(fd)
     sys.stderr = os.fdopen(os.dup(2), "w", buffering=1)
-
-
-def serve_catalog(mode: str):
-    _stderr_to_file()
-    from servers.catalog import server as catalog_mcp
-    from servers.catalog import lookup
-    from fixtures import search
-
-    if mode == "ok":
-        lookup.find_title = search
-        from fixtures import find_videos
-        catalog_mcp.youtube.find_videos = find_videos     # no network for YouTube either
-    elif mode == "down":
-        # Phase 4: the OUTSIDE API is down, but the real cache + retries + circuit breaker run (lookup.py).
-        from common import config
-        config.STATE_DIR = EVAL_STATE
-
-        async def outage(title):
-            raise httpx.ConnectError("simulated outage: the catalog API does not answer")
-        lookup._api_search = outage
-    elif mode == "rate_limited":
-        async def limited(title, year=None, only=None):
-            request = httpx.Request("GET", "https://eval.invalid/search")
-            response = httpx.Response(429, request=request)
-            raise httpx.HTTPStatusError("429 Too Many Requests", request=request, response=response)
-        lookup.find_title = limited
-    else:
-        raise ValueError(f"unknown catalog mode: {mode}")
-    catalog_mcp.mcp.run()
 
 
 def serve_device(mode: str):

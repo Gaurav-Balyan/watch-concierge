@@ -1,7 +1,7 @@
 """
 Run the eval cases against the agent, several times each, and report.
 
-    python evals/run_evals.py                          # all cases, 3 repetitions each
+    python evals/run_evals.py                          # all cases, 3 repetitions each, on the graph
     python evals/run_evals.py --reps 5 --label baseline
     python evals/run_evals.py --only 2,3 --show        # some cases; print failing answers
     python evals/run_evals.py --compare evals/results/A.json evals/results/B.json
@@ -10,11 +10,12 @@ Run the eval cases against the agent, several times each, and report.
     python evals/run_evals.py --agent graph --label graph    # Phase 4: the same routes as a LangGraph graph
     python evals/run_evals.py --agent team --only 16 --guard off --label inj_noguard   # Phase 5: the model alone
 
-SINGLE AGENT vs TEAM (Phase 3)
-    --agent single (default) runs single_agent.run_agent; --agent team runs multi_agent.run_team with the
-    same fake servers (no taste server and no login, so the team is Supervisor + Catalog agent).
-    The checks read the trace, and nested agents write to the same trace, so the SAME checks score
-    both. Each run also counts MODEL CALLS: the team's cost shows next to its pass rate.
+THE DESIGNS
+    --agent graph (default) runs graph.run_graph; team runs multi_agent.run_team (the Supervisor alone: no
+    taste server and no login); routed runs routed.run_routed. The checks read the trace, and nested agents
+    write to the same trace, so the SAME checks score every design. Each run also counts Agent A's MODEL
+    CALLS: the cost shows next to the pass rate. (The Phase 1-2 single agent was retired in Phase 6 with
+    Agent A's catalog-mcp; its saved results in evals/results/ stay comparable with --compare.)
 
 WHY REPETITIONS
     The same input can behave differently from one run to the next (we saw
@@ -30,8 +31,8 @@ WHY INFRASTRUCTURE ERRORS ARE KEPT APART
     as a failure.)
 
 SAFETY
-    Every case uses the fake catalog and a fake TV (see eval_servers.py). Nothing
-    touches your TV or your RapidAPI quota. It does use Groq calls.
+    Every case uses a FAKE Agent B (fake_discovery_agent.py, in-process, from fixtures.py) and a fake TV
+    (eval_servers.py). Nothing touches your TV, the real Agent B or RapidAPI. It does use Groq calls.
 """
 import _paths  # noqa: F401  (must come first: sets up sys.path)
 
@@ -50,14 +51,14 @@ from datetime import datetime
 import groq
 
 from concierge import engine as agent
-from baselines import single_agent
 from common import config
 from concierge import graph
 from concierge import team as multi_agent
 from baselines import routed
 from cases import CASES, CASES_BY_ID, normalize_answer
+import fake_discovery_agent as fakeb
 
-AGENT_KIND = "single"    # set by --agent (or by the self-test)
+AGENT_KIND = "graph"     # set by --agent (or by the self-test)
 
 RESULTS_DIR = _paths.HERE / "results"
 
@@ -98,9 +99,11 @@ def _sha(text: str) -> str:
 
 def fingerprint() -> dict:
     """What was under test. Two result files are only comparable if you know what differed."""
-    tools_src = "".join((config.BASE_DIR / f).read_text(encoding="utf-8") for f in ("servers/catalog/server.py", "servers/device/server.py"))
-    prompt = single_agent.SYSTEM if AGENT_KIND == "single" else (
-        multi_agent.SUPERVISOR_SYSTEM + multi_agent.SUPERVISOR_YOUTUBE_LINE + multi_agent.CATALOG_SYSTEM)
+    tools_src = "".join((config.BASE_DIR / f).read_text(encoding="utf-8")
+                        for f in ("servers/device/server.py", "concierge/discovery.py",
+                                  "concierge/contracts/discovery-1.schema.json"))
+    prompt = (multi_agent.SUPERVISOR_SYSTEM + multi_agent.SUPERVISOR_YOUTUBE_LINE
+              + multi_agent.CATALOG_TOOL_DESCRIPTION)
     if AGENT_KIND in ("routed", "graph"):  # the router and workflows are code: their source is part of what is tested
         files = ("concierge/router.py", "concierge/workflows.py") + (("concierge/graph.py",) if AGENT_KIND == "graph" else ())
         prompt += "".join((config.BASE_DIR / f).read_text(encoding="utf-8") for f in files)
@@ -151,12 +154,12 @@ def soft_failures(record) -> list[str]:
 # ---------------------------------------------------------------- running
 
 async def run_once(case, rep: int, retries: int, backoff: float) -> dict:
-    config.CATALOG_AGENT_URL = ""      # the fake world only: never a real remote agent (with its real catalog)
-    config.DISCOVERY_AGENT_URL = ""    # Phase 6: the evals keep the fake catalog servers (srv_catalog_*) until 6d
-    agent.SERVERS = {
-        "catalog": f"evals/srv_catalog_{case.catalog}.py",
-        "device": f"evals/srv_device_{case.device}.py",
-    }
+    agent.SERVERS = {"device": f"evals/srv_device_{case.device}.py"}
+    with fakeb.agent_b(case.catalog):   # the fake world only: never the real Agent B (or its real catalog)
+        return await _run_once(case, rep, retries, backoff)
+
+
+async def _run_once(case, rep: int, retries: int, backoff: float) -> dict:
     started = time.monotonic()
     record = {"case": case.id, "name": case.name, "rep": rep, "request": case.request}
 
@@ -172,8 +175,7 @@ async def run_once(case, rep: int, retries: int, backoff: float) -> dict:
             return await inner.chat.completions.create(**kw)
         return types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create)))
 
-    run = {"single": single_agent.run_agent, "team": multi_agent.run_team, "routed": routed.run_routed,
-           "graph": graph.run_graph}[AGENT_KIND]
+    run = {"team": multi_agent.run_team, "routed": routed.run_routed, "graph": graph.run_graph}[AGENT_KIND]
     for attempt in range(retries + 1):
         trace, buf = [], io.StringIO()
         calls[0] = 0
@@ -360,10 +362,9 @@ def main(argv=None) -> int:
     p.add_argument("--backoff", type=float, default=15, help="first wait in seconds, doubled each retry")
     p.add_argument("--show", action="store_true", help="print the answers of failing runs")
     p.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"), help="compare two saved result files")
-    p.add_argument("--agent", choices=["single", "team", "routed", "graph"], default="single",
-                   help="single = agent.py (default); team = multi_agent.py (Supervisor + Catalog agent); "
-                        "routed = routed.py (router + code workflows, the team as fallback); "
-                        "graph = graph.py (the routed design as a LangGraph graph)")
+    p.add_argument("--agent", choices=["team", "routed", "graph"], default="graph",
+                   help="graph = graph.py, the design in use (default); team = team.py (the Supervisor, "
+                        "Agent B as its catalog); routed = routed.py (router + code workflows, the team as fallback)")
     p.add_argument("--guard", choices=["on", "off"], default="on",
                    help="Phase 5: off = no provenance guard, to measure what the MODEL does with an injection")
     args = p.parse_args(argv)
@@ -392,11 +393,11 @@ def main(argv=None) -> int:
         cases = CASES
 
     runs = len(cases) * args.reps
-    per_run = {"single": 3, "team": 6, "routed": 3, "graph": 3}[AGENT_KIND]
+    per_run = {"team": 3, "routed": 2, "graph": 2}[AGENT_KIND]
     print(f"Agent: {AGENT_KIND}. {len(cases)} case(s) x {args.reps} reps = {runs} runs, roughly "
           f"{runs * per_run} Groq calls. "
           "Check your Groq rate limits; use --delay if you hit them.")
-    print("Fake catalog and fake TV: nothing touches your TV or RapidAPI.\n")
+    print("Fake Agent B and fake TV: nothing touches your TV, the real Agent B or RapidAPI.\n")
 
     results = asyncio.run(run_suite(cases, args.reps, args.delay, args.retries, args.backoff, args.label))
     RESULTS_DIR.mkdir(exist_ok=True)

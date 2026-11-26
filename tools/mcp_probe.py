@@ -7,17 +7,15 @@ It does what an agent's MCP layer does:
     3. optionally call one               (execution)
 
 Usage:
-    python -m tools.mcp_probe                                   # list catalog tools
-    python -m tools.mcp_probe "the friend" [year]               # catalog: search_title (short form)
-    python -m tools.mcp_probe catalog search_title title="the friend" year=2025
-
-    python -m tools.mcp_probe device                            # list device tools
+    python -m tools.mcp_probe                                   # list device tools
+    python -m tools.mcp_probe device                            # the same
     python -m tools.mcp_probe device tv_status                  # read-only TV check
     python -m tools.mcp_probe device play_title service=netflix content_id=82182295
     python -m tools.mcp_probe device play_title service=prime content_id=notvalid   # validation test
 
 Arguments after the tool name are key=value pairs.
 Note: device_mcp stays in DRY RUN unless DEVICE_DRY_RUN=0 is set in .env.
+The catalog is Agent B since Phase 6 (no MCP server here): probe it from its own repo, scripts/ask.py.
 """
 import asyncio
 import json
@@ -27,7 +25,7 @@ from mcp import Client, StdioServerParameters
 
 from common import config
 
-SERVERS = {"catalog": "servers.catalog.server", "device": "servers.device.server"}
+SERVERS = {"device": "servers.device.server"}
 
 
 def server_params(name: str) -> StdioServerParameters:
@@ -53,13 +51,10 @@ def parse_command_line(argv: list[str]):
     if len(argv) > 1 and argv[1] in SERVERS:
         server, rest = argv[1], argv[2:]
         return server, (rest[0] if rest else None), parse_args(rest[1:])
-    # Legacy short form: python -m tools.mcp_probe "the friend" [year]
     if len(argv) > 1:
-        args = {"title": argv[1]}
-        if len(argv) > 2:
-            args["year"] = argv[2]
-        return "catalog", "search_title", args
-    return "catalog", None, {}
+        sys.exit(f"Unknown server {argv[1]!r}: choose one of {sorted(SERVERS)}. "
+                 "(Catalog searches are Agent B's: scripts/ask.py in its repo.)")
+    return "device", None, {}
 
 
 async def main():

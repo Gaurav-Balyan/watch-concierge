@@ -36,14 +36,14 @@ from test_tracing import MEMORY, by_name, ours, parent_of      # one tracer prov
 
 def run(request, entry=None, servers=None, model=NoModel):
     entry = entry or graph.run_graph
-    saved = agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL
-    agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL = model, dict(servers or FIXED), "", ""
+    saved = agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL
+    agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL = model, dict(servers or FIXED), ""
     trace = []
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             answer = asyncio.run(entry(request, trace))
     finally:
-        agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL, config.CATALOG_AGENT_URL = saved
+        agent.AsyncGroq, agent.SERVERS, config.ROUTER_MODEL = saved
     return answer, trace
 
 
@@ -110,7 +110,7 @@ def test_play_workflow_saying_not_mine_hands_over_to_the_team():
     finally:
         router.route = saved
     assert answer == "Which title would you like?" and len(fake.calls) == 1, (answer, len(fake.calls))
-    assert not calls(trace, "search_title")
+    assert not calls(trace, "a2a:lookup_title") and not calls(trace, "a2a:discover")
 
 
 class FakeSkillAgent:

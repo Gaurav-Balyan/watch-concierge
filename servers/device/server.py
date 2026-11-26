@@ -28,8 +28,9 @@ runs with stdout redirected into the log file (logs/device_mcp.log), which is
 also where you look when something fails.
 
 HTTP (Phase 2, Step 7): `python -m servers.device.server --http` listens on 127.0.0.1:DEVICE_MCP_PORT
-and accepts only Keycloak tokens issued FOR device-mcp. A catalog-mcp token is refused
-with 401 before any TV code runs: the catalog side can never control the TV.
+and accepts only Keycloak tokens issued FOR device-mcp. Any other token (another server's, or the service
+token Agent A uses for Agent B, the catalog) is refused with 401 before any TV code runs: the catalog side
+can never control the TV.
 Every play_title logs WHO asked (the token's user), the start of an audit trail.
 Step 9: that same user picks the TV profile (NETFLIX_PROFILES / PRIME_PROFILES in config).
 The model cannot choose the profile: it is not a tool argument.
@@ -80,7 +81,7 @@ PROFILES = {"netflix": config.NETFLIX_PROFILES, "prime": config.PRIME_PROFILES, 
 ACTION_TIMEOUT = 240          # seconds: wake + app launch + profile + link can take a while
 _action_lock = asyncio.Lock()  # one TV action at a time
 
-# Exactly what search_title can return. Anything else is rejected.
+# Exactly the ids the catalog (Agent B, contract discovery/1) can return. Anything else is rejected.
 ID_PATTERNS = {
     "netflix": re.compile(r"^\d{1,12}$"),
     "prime": re.compile(r"^amzn1\.dv\.gti\.[0-9a-fA-F-]{8,64}$"),
@@ -167,8 +168,8 @@ async def play_title(service: Literal["netflix", "prime", "youtube"], content_id
                      idempotency_key: str = "") -> dict:
     """Open a title on the living-room TV, waking the TV first if needed.
 
-    Only call this with a service and content_id returned by search_title, or with
-    service "youtube" and a video_id returned by search_youtube.
+    Only call this with a service and content_id the catalog returned in this request (Netflix or
+    Prime), or with service "youtube" and a video_id it returned.
     This changes what is on the TV, and a repeated call can launch the title
     again, so do not call it twice for the same request.
 
@@ -177,7 +178,7 @@ async def play_title(service: Literal["netflix", "prime", "youtube"], content_id
 
     Args:
         service: Which service to open the title on.
-        content_id: The id for that service, exactly as returned by search_title.
+        content_id: The id for that service, exactly as the catalog returned it.
         title: The title name, for logging only.
     """
     # idempotency_key is deliberately NOT in the docstring (the model reads it): McpToolbox fills it in
@@ -189,7 +190,7 @@ async def play_title(service: Literal["netflix", "prime", "youtube"], content_id
     if not ID_PATTERNS[service].match(content_id):
         raise ToolError(
             f"INVALID_INPUT: content_id {content_id!r} is not a valid {service} id "
-            f"({ID_HINTS[service]}). Use an id returned by search_title or search_youtube. "
+            f"({ID_HINTS[service]}). Use an id the catalog returned. "
             "Retrying with the same input will fail again."
         )
     svc = SERVICES[service]

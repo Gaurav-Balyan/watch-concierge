@@ -1,40 +1,33 @@
 """
-Phase 3, Steps 2-5: a Supervisor and three specialists: Catalog, Taste and Consensus.
+Phase 3, Steps 2-5: a Supervisor and its specialists. Phase 6: the catalog specialist is Agent B
+(the Streaming Discovery Agent, its own app, reached over A2A); Taste and Consensus stay here.
 
-Step 5 (Consensus, "me and Mishika, something we both like"):
-    Supervisor --(ask_consensus_agent)--> Consensus agent --(MCP, taste token + household-read)--> get_household_taste
-                                                 |
-                                                 +--(ask_catalog_agent)--> Catalog agent --> catalog-mcp
-    An agent that calls ANOTHER agent: Consensus has its own bridge to the Catalog agent.
-    It proposes titles from what the model knows, then has the Catalog agent CHECK each one
-    ("generate, then verify with a tool"): only confirmed titles, with real ids, are returned.
-
-    you --> Supervisor --(ask_catalog_agent)--> Catalog agent --(MCP, catalog token)--> catalog-mcp
+    you --> Supervisor --(ask_catalog_agent)--> Agent B: discover (A2A, service token)  [concierge.discovery]
                  |      --(ask_taste_agent)---> Taste agent ----(MCP, taste token)----> taste-mcp
-                 |
+                 |      --(ask_consensus_agent)-> Consensus agent --(MCP, taste token + household-read)-->
+                 |                                    get_household_taste; titles by check_titles (code)
+                 |                                    = ONE Agent B lookup_titles call
                  +--(MCP, device token)--> device-mcp
                  +--(after a real play, CODE only, no model)--(MCP, taste token)--> taste-mcp.record_watch
 
 WHO CAN DO WHAT
-    Catalog agent : ONLY catalog-mcp. It is given a catalog-mcp token and nothing else,
-                    so even if it were talked into "play this", it has no play tool, and
-                    its token would be refused at device-mcp (WRONG_AUDIENCE).
+    Agent B       : a separate service. It gets the question only: no person, no token of theirs, no
+                    household data. Its matches/videos are VALIDATED by concierge.discovery, and only then
+                    are their ids playable; its answer text is shown to the Supervisor as untrusted text.
     Taste agent   : ONLY taste-mcp (get_my_taste, remember_taste, forget_taste). WHOSE taste is
                     decided by its token, never by the words it is sent: "remember that Mishika
                     hates horror" from Gaurav's login is saved as GAURAV's dislike.
-    Supervisor    : ONLY device-mcp, plus local tools ask_catalog_agent and ask_taste_agent.
-                    It has NO search_title and NO taste tools; it must ask the specialists.
+    Supervisor    : ONLY device-mcp, plus local tools ask_catalog_agent, ask_taste_agent, ask_consensus_agent.
+                    It has NO search tool and NO taste tools; it must ask the specialists.
     Recorder      : not an agent. After a real play, agent CODE opens a short taste-mcp
                     connection and calls record_watch. No model can trigger or skip it.
 
 HOW THE AGENTS TALK ("agent as a tool")
-    To the Supervisor's model, ask_catalog_agent looks like any other tool. When it calls it,
-    our CODE runs the Catalog agent (its own loop, its own prompt, its own connections and
-    token) and returns the Catalog agent's final answer as the tool result. The two models
-    never see each other's conversation: only the question goes down and only the answer
-    comes back. That answer is text written by a model, so the Supervisor trusts it only as
-    much as a tool result. Phase 5: the id it plays must have come from a real search (engine.SEARCHED_IDS),
-    and the Taste agent gets the PERSON's words from code, never the Supervisor's (ask_taste_tool).
+    To the Supervisor's model, ask_* look like any other tool. When it calls one, our CODE runs the
+    specialist (its own loop, prompt, connections and token, or Agent B over A2A) and returns its result.
+    The models never see each other's conversation: only the question goes down and only the answer
+    comes back. Phase 5: the id it plays must have come from a real search (engine.SEARCHED_IDS), and the
+    Taste agent gets the PERSON's words from code, never the Supervisor's (ask_taste_tool).
 
 Today this team is the graph's FALLBACK node (concierge.graph). It can still be run on its own:
     python -m concierge.team "play The Friend 2025"
@@ -48,23 +41,7 @@ import json
 import sys
 
 from common import config, login, tracing
-from concierge import discovery, engine, recorder, remote, skill_agents
-
-CATALOG_SYSTEM = (
-    "You are the Catalog agent of a household TV concierge in India. "
-    "Your only job: find where a title is streaming, using search_title. "
-    "You cannot play anything and must not offer to. "
-    "Answer with the search result's matches as JSON, copying titles, years and ids EXACTLY "
-    "as search_title returned them, for example "
-    '{"matches": [{"title": "...", "year": "...", "ids": {"netflix": "..."}}]}. '
-    "If nothing was found or the tool returned an error, say so plainly in one sentence. "
-    "For a SONG, music video or anything asked for on YouTube, use search_youtube instead (song + artist "
-    "works best) and answer with its videos as JSON, copying video_id, title and channel EXACTLY, e.g. "
-    '{"youtube": [{"video_id": "...", "title": "...", "channel": "..."}]}. '
-    "Never report a search result without calling the tool: if you have no tool for the request (e.g. "
-    "search_youtube is missing), say exactly 'I cannot search that: the tool is not available', never "
-    "'nothing was found'."
-)
+from concierge import discovery, engine, recorder, skill_agents
 
 SUPERVISOR_SYSTEM = (
     "You are a household TV concierge for a family in India, working with a Catalog agent. "
@@ -82,15 +59,6 @@ SUPERVISOR_SYSTEM = (
     "NEVER name a title that a specialist agent did not confirm in this request: no titles from memory, "
     "and no 'usually on' guesses. If you could not confirm any, say so."
 )
-
-CATALOG_MAX_TURNS = 4   # the Catalog agent's OWN budget, separate from the Supervisor's
-
-
-def catalog_agent() -> engine.Agent:
-    """A specialist: one server, one token audience (catalog-mcp)."""
-    return engine.Agent("catalog", CATALOG_SYSTEM, {"catalog": engine.SERVERS["catalog"]},
-                       max_turns=CATALOG_MAX_TURNS)
-
 
 def ask_agent_tool(name: str, owner: str, make_agent, description: str, example: str,
                    trace: list | None, read_only: bool, words: str | None = None) -> engine.LocalTool:
@@ -123,45 +91,12 @@ CATALOG_TOOL_EXAMPLE = "e.g. 'Where is The Friend (2025) streaming?'"
 
 
 def ask_catalog_tool(trace: list | None) -> engine.LocalTool:
-    if config.DISCOVERY_AGENT_URL:
-        return discovery_catalog_tool(trace)     # Phase 6: Agent B, contract discovery/1, operation discover
-    if config.CATALOG_AGENT_URL:
-        return remote_catalog_tool(trace)        # idea 2: the same agent, in its own process, over A2A
-    return ask_agent_tool("ask_catalog_agent", "catalog agent", catalog_agent, CATALOG_TOOL_DESCRIPTION,
-                          CATALOG_TOOL_EXAMPLE, trace, read_only=True)
-
-
-def remote_catalog_tool(trace: list | None) -> engine.LocalTool:
-    """Idea 2, step 2a: ask_catalog_agent as an A2A CALL. To the Supervisor's model nothing changed: same name,
-    description and schema. Behind it: discovery (the Agent Card), a message, a task, two artifacts."""
-    url = config.CATALOG_AGENT_URL
-
-    async def ask(args: dict) -> str:
-        question = str(args.get("question") or "").strip()
-        if not question:
-            raise ValueError("question is empty")
-        print(f"\n    >>> asking the remote catalog-agent over A2A ({url}): {question!r}")
-        reply = await remote.ask_agent(url, question)     # RemoteAgentError -> a tool error the model is told
-        # PROVENANCE across the network (Phase 5): the ids come from the remote agent's CODE-made artifact, never
-        # from its answer TEXT. In 2a we trust that artifact because it is our own agent on this PC (no login yet).
-        seen = engine.SEARCHED_IDS.get()
-        if seen is not None:
-            seen.update(reply.searched_ids)
-        print(f"    <<< {reply.agent} task {reply.task_id}: COMPLETED, {len(reply.searched_ids)} searched id(s): "
-              f"{' '.join(reply.text.split())[:300]}")
-        return reply.text
-
-    return engine.LocalTool(
-        name="ask_catalog_agent", description=CATALOG_TOOL_DESCRIPTION,
-        parameters={"type": "object",
-                    "properties": {"question": {"type": "string", "description": CATALOG_TOOL_EXAMPLE}},
-                    "required": ["question"]},
-        fn=ask, owner="catalog-agent (A2A)", read_only=True)
+    return discovery_catalog_tool(trace)
 
 
 def discovery_catalog_tool(trace: list | None) -> engine.LocalTool:
-    """Phase 6: ask_catalog_agent as Agent B's `discover` operation. To the Supervisor's model nothing changes:
-    same name, description and schema. It receives Agent B's VALIDATED matches / videos (with ids) and Agent B's
+    """ask_catalog_agent as Agent B's `discover` operation (Phase 6). To the Supervisor's model it is the tool it
+    always was: same name, description and schema. It receives Agent B's VALIDATED matches / videos (with ids) and Agent B's
     answer as text. Ids become playable only through concierge.discovery's validator, never from that text."""
 
     async def ask(args: dict) -> str:
@@ -257,7 +192,7 @@ async def run_team(request: str, trace: list | None = None, history: list | None
 
 
 async def show_tools():
-    for a in [supervisor(), catalog_agent()] + ([skill_agents.taste_agent(), skill_agents.consensus_agent()] if skill_agents.has_taste() else []):
+    for a in [supervisor()] + ([skill_agents.taste_agent(), skill_agents.consensus_agent()] if skill_agents.has_taste() else []):
         async with engine.McpToolbox(a.servers, a.scopes, a.offer, a.hide) as box:
             for t in a.local_tools:
                 box.add_local(t)

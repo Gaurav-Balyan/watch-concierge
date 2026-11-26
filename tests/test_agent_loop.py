@@ -1,9 +1,10 @@
 """
-The generic Agent loop (Phase 3, Step 1) keeps the concierge's bookkeeping wired in.
+The generic Agent loop (Phase 3, Step 1) keeps the Supervisor's bookkeeping wired in.
 
 record_watch is AGENT ONLY: agent CODE calls it after a real play, the model never can.
-Since Step 1 that wiring is the concierge's `after_tool` hook. Without this file, nothing
+The wiring is the Supervisor's `after_tool` hook (concierge.recorder). Without this file, nothing
 noticed if the hook was dropped (checked: removing it left every other test green).
+(Until Phase 6 these tests used the single all-in-one agent of Phases 1-2; it was retired with catalog-mcp.)
 
 A fake model and a fake toolbox: no Groq key, no servers, no TV needed.
 Run:  python tests/test_agent_loop.py        (or: pytest tests)
@@ -16,8 +17,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from concierge import engine as agent
-from baselines import single_agent
+from concierge import recorder, team
 from test_agent_recovery import FakeGroq, reply
+
+async def record_through_this_box(toolbox, name, args, result_text):
+    """The hook the Supervisor's recorder runs, but on the box it is given (the recorder opens its own taste-mcp
+    connection, which needs a login: test_taste_http covers that part)."""
+    if name == "play_title":
+        await agent.record_watch_if_played(toolbox, args, result_text)
+
+
+def recording_agent() -> agent.Agent:
+    return agent.Agent("supervisor", "test", servers={}, after_tool=record_through_this_box)
+
 
 PLAY = ("play_title", '{"service": "netflix", "content_id": "81234567", "title": "The Friend"}')
 
@@ -55,37 +67,37 @@ def run(a: agent.Agent, toolbox: FakeToolbox, script):
 
 
 # ----------------------------------------------------------------- tests
-def test_concierge_records_a_real_play_by_code():
+def test_supervisor_records_a_real_play_by_code():
     box = FakeToolbox("requested")
-    run(single_agent.concierge(), box, [reply(calls=[PLAY]), reply(text="Sent.")])
+    run(recording_agent(), box, [reply(calls=[PLAY]), reply(text="Sent.")])
     names = [n for n, _ in box.calls]
     assert names == ["play_title", "record_watch"], names
     assert box.calls[1][1] == {"title": "The Friend", "service": "netflix", "content_id": "81234567"}
 
 
-def test_concierge_does_not_record_a_dry_run():
+def test_supervisor_does_not_record_a_dry_run():
     box = FakeToolbox("dry_run")
-    run(single_agent.concierge(), box, [reply(calls=[PLAY]), reply(text="Simulated.")])
+    run(recording_agent(), box, [reply(calls=[PLAY]), reply(text="Simulated.")])
     assert [n for n, _ in box.calls] == ["play_title"]
 
 
-def test_concierge_does_not_record_a_failed_play():
+def test_supervisor_does_not_record_a_failed_play():
     # An error result must never reach the hook, even if its body looks like a real play.
     box = FakeToolbox("requested", play_fails=True)
-    run(single_agent.concierge(), box, [reply(calls=[PLAY]), reply(text="The TV is off.")])
+    run(recording_agent(), box, [reply(calls=[PLAY]), reply(text="The TV is off.")])
     assert [n for n, _ in box.calls] == ["play_title"]
 
 
 def test_model_cannot_call_record_watch_itself():
     box = FakeToolbox("requested")
     fake_watch = ("record_watch", '{"title": "Anything", "service": "netflix", "content_id": "1"}')
-    _, trace = run(single_agent.concierge(), box, [reply(calls=[fake_watch]), reply(text="Done.")])
+    _, trace = run(recording_agent(), box, [reply(calls=[fake_watch]), reply(text="Done.")])
     assert box.calls == [], box.calls                     # never reached a server
     assert trace[0]["executed"] is False and "Unknown tool" in trace[0]["result"]
 
 
 def test_an_agent_without_the_hook_records_nothing():
-    # A specialist that is not the concierge must not do the concierge's bookkeeping.
+    # A specialist that is not the Supervisor must not do the Supervisor's bookkeeping.
     box = FakeToolbox("requested")
     plain = agent.Agent("plain", "test", servers={})
     run(plain, box, [reply(calls=[PLAY]), reply(text="Sent.")])
@@ -98,15 +110,18 @@ def test_trace_says_which_agent_made_each_call():
     assert [t["agent"] for t in trace] == ["catalog"]
 
 
-def test_concierge_reads_settings_at_call_time():
-    # The evals swap agent.SERVERS before calling run_agent; the concierge must see the swap.
-    saved = agent.SERVERS, single_agent.SYSTEM
-    agent.SERVERS, single_agent.SYSTEM = {"x": "y.py"}, "swapped"
+def test_the_supervisor_has_the_recorder_hook():
+    assert team.supervisor().after_tool is recorder.record_watch_after_play
+
+
+def test_supervisor_reads_settings_at_call_time():
+    # The evals swap agent.SERVERS before a run; the Supervisor must see the swap.
+    saved = agent.SERVERS
+    agent.SERVERS = {"device": "y.py"}
     try:
-        c = single_agent.concierge()
-        assert c.servers == {"x": "y.py"} and c.system == "swapped"
+        assert team.supervisor().servers == {"device": "y.py"}
     finally:
-        agent.SERVERS, single_agent.SYSTEM = saved
+        agent.SERVERS = saved
 
 
 if __name__ == "__main__":
