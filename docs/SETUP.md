@@ -288,7 +288,7 @@ In `.env`: `TRACING=print,jaeger`. Start with `DEVICE_DRY_RUN=1`. Close and reop
 
 | # | Do | Expect | Look at |
 |---|---|---|---|
-| 1 | `python -m concierge.graph "play The Friend 2025"` (dry run) | "only a simulation", 0 model calls | printed tree: `graph` > `node route` > `a2a discovery lookup_title`, `node play` > `execute_tool play_title`; the `connect` span shows `aud=device-mcp` |
+| 1 | `python -m concierge.graph "play The Friend 2025"` (dry run) | "only a simulation", 0 model calls | printed tree: `graph` > `node route`, `node play` > `a2a discovery lookup_title`, `execute_tool play_title`; the `connect` span shows `aud=device-mcp`. In Jaeger (Agent B also started with `TRACING=jaeger`), the SAME trace continues into `streaming-discovery-agent` (`a2a request` > `operation lookup_title` > `tool search_title`) and `catalog-mcp` (`catalog lookup`) |
 | 2 | Same request again | same answer | Agent B's window: a second `lookup_title` line, outcome ok (its cache answers: no RapidAPI call) |
 | 3 | Set `DEVICE_DRY_RUN=0`, restart the device window. **TV ON.** `python -m concierge.graph "play The Friend 2025"` | the title opens on **Gaurav's** Netflix profile | trace: `tv network check` with `tv.answered_after_s` ~0; **no** `tv wait after wake` span. Each `tv wait netflix ...` span has `tv.ready_after_s`: write these down |
 | 4 | **TV in standby** (remote off, wait 1 min). Same request | the TV wakes and the title opens | `tv.answered_after_s` must be under 25. If you get "no answer within 25s", raise `TV_WAKE_WINDOW` in `.env` |

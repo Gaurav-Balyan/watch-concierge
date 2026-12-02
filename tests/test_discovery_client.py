@@ -254,3 +254,20 @@ def test_agent_bs_budgets_end_before_our_deadlines():
     longest_tool = max(t["timeout_s"] for t in tools.values())
     assert longest_tool < min(config.DISCOVERY_TIMEOUTS.values()), "a single tool call could outlast our deadline"
 
+
+# ---------------------------------------------------------------- Phase 7c: the trace goes with the request
+def test_the_current_trace_goes_to_agent_b_in_the_traceparent_header():
+    from opentelemetry import context, trace
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
+    ours = SpanContext(trace_id=0x4BF92F3577B34DA6A3CE929D0E0E4736, span_id=0x00F067AA0BA902B7,
+                       is_remote=False, trace_flags=TraceFlags(TraceFlags.SAMPLED))
+    token = context.attach(trace.set_span_in_context(NonRecordingSpan(ours)))
+    try:
+        with fakeb.agent_b("ok") as fake:
+            out, _ = run(lookup())
+    finally:
+        context.detach(token)
+    assert isinstance(out, list), out
+    sent = [t for t in fake.traceparents if t]
+    assert sent and all(t.startswith("00-4bf92f3577b34da6a3ce929d0e0e4736-") for t in sent), fake.traceparents
+

@@ -37,6 +37,7 @@ from a2a.client import A2ACardResolver, ClientConfig, create_client
 from a2a.helpers import get_artifact_text, get_data_parts, get_message_text, new_data_part
 from a2a.types import Message, Role, SendMessageRequest, TaskState
 from jsonschema import Draft202012Validator
+from opentelemetry import propagate
 
 from common import config
 from common.tracing import failed, set_attrs, span
@@ -123,8 +124,14 @@ def _request_id() -> str:
     return rid if rid and REQUEST_ID.match(rid) else f"a-{uuid.uuid4().hex[:16]}"
 
 
+async def _carry_trace(request: httpx.Request) -> None:
+    """Phase 7c: put the current trace in the request (W3C traceparent/tracestate), so Agent B's spans join
+    this trace. Only ids and flags: nothing about the person or the request."""
+    propagate.inject(request.headers)
+
+
 async def _send_once(url: str, token: str, payload: dict, hook):
-    async with http_client({"Authorization": f"Bearer {token}"}, {"response": [hook]}) as h:
+    async with http_client({"Authorization": f"Bearer {token}"}, {"request": [_carry_trace], "response": [hook]}) as h:
         card = _cards.get(url)
         if card is None:
             card = await A2ACardResolver(httpx_client=h, base_url=url).get_agent_card()

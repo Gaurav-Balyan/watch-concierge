@@ -90,7 +90,7 @@ if (-not $agentB) {
         Invoke-WebRequest "$agentB/healthz" -UseBasicParsing -TimeoutSec 3 | Out-Null
         Write-Host "Agent B (the catalog) answers at $agentB."
     } catch {
-        Write-Host "Agent B (the catalog) does not answer at $agentB: searches will say 'try again later' until it does." -ForegroundColor Yellow
+        Write-Host "Agent B (the catalog) does not answer at ${agentB}: searches will say 'try again later' until it does." -ForegroundColor Yellow
         Write-Host "Start it where it lives (on this PC: its own repo, .\start-discovery-agent.ps1)." -ForegroundColor Yellow
     }
 }

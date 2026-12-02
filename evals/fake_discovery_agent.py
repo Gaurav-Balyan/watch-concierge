@@ -148,6 +148,7 @@ class FakeAgentB:
         self.mode = mode
         self.requests: list[dict] = []
         self.tokens: list[str] = []
+        self.traceparents: list[str | None] = []      # Phase 7c: the W3C trace header of each POST
         self.calls = 0
 
     def card(self) -> AgentCard:
@@ -171,6 +172,7 @@ class FakeAgentB:
                 fake.calls += 1
                 token = dict(scope["headers"]).get(b"authorization", b"").decode().removeprefix("Bearer ")
                 fake.tokens.append(token)
+                fake.traceparents.append(dict(scope["headers"]).get(b"traceparent", b"").decode() or None)
                 status = None
                 if fake.mode == "needs_token" and token != "good":
                     status = 401
