@@ -235,3 +235,22 @@ def test_the_vendored_schema_matches_agent_bs():
     if not theirs.exists():
         pytest.skip(f"Agent B's repository not found at {theirs.parent.parent}")
     assert json.loads(discovery.SCHEMA_FILE.read_text(encoding="utf-8")) == json.loads(theirs.read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- Phase 7: the time limits nest across both agents
+def test_agent_bs_budgets_end_before_our_deadlines():
+    """Agent B answers DEADLINE itself when an operation uses up its budget (its config/budgets.json). That
+    only helps if its budget ends BEFORE we stop waiting: then the person hears a clean "try again later"
+    from a result, and our one lookup retry is not spent on a request Agent B is still working on.
+    Read from Agent B's repository, as files (no code imported). Skipped when it is not next to this one."""
+    b_repo = Path(__file__).resolve().parents[2] / "streaming-discovery-agent"
+    if not (b_repo / "config" / "budgets.json").exists():
+        pytest.skip(f"Agent B's budgets not found in {b_repo}")
+    theirs = json.loads((b_repo / "config" / "budgets.json").read_text(encoding="utf-8"))["operations"]
+    tools = json.loads((b_repo / "config" / "mcp_tools.json").read_text(encoding="utf-8"))["tools"]
+    assert set(theirs) == set(config.DISCOVERY_TIMEOUTS), (theirs, config.DISCOVERY_TIMEOUTS)
+    for op, ours in config.DISCOVERY_TIMEOUTS.items():
+        assert theirs[op] < ours, f"{op}: Agent B's budget {theirs[op]}s is not below our deadline {ours}s"
+    longest_tool = max(t["timeout_s"] for t in tools.values())
+    assert longest_tool < min(config.DISCOVERY_TIMEOUTS.values()), "a single tool call could outlast our deadline"
+
