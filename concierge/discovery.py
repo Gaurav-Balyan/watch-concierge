@@ -30,6 +30,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -155,11 +156,14 @@ async def _send_once(url: str, token: str, payload: dict, hook):
 HTTP_CODES = {401: "UNAUTHORIZED", 403: "FORBIDDEN", 429: "RATE_LIMITED", 503: "UNAVAILABLE"}
 
 
-async def send(operation: str, params: dict) -> Discovered:
+async def send(operation: str, params: dict, stats: dict | None = None) -> Discovered:
+    """stats (Phase 7d): filled in with request_id, attempts and token_refreshed for the call's log line."""
+    stats = {} if stats is None else stats
     url = config.DISCOVERY_AGENT_URL
     if not url:
         raise DiscoveryUnavailable("NOT_CONFIGURED", "DISCOVERY_AGENT_URL is not set")
     rid = _request_id()
+    stats.update(request_id=rid, attempts=0, token_refreshed=False)
     payload = {"contract": CONTRACT, "operation": operation, "request_id": rid, "params": params}
     timeout = config.DISCOVERY_TIMEOUTS[operation]
     refreshed = retried = False
@@ -169,6 +173,8 @@ async def send(operation: str, params: dict) -> Discovered:
         async def hook(response, status=status):
             status.setdefault("codes", []).append(response.status_code)
 
+        stats["attempts"] += 1
+        stats["token_refreshed"] = refreshed
         try:
             # Our own deadline: the a2a client swallows cancellation and returns the unfinished task, so
             # asyncio.wait_for alone would hand back a WORKING task instead of raising a timeout.
@@ -274,19 +280,43 @@ def _validate(task, operation: str, rid: str) -> Discovered:
     return Discovered(operation, rid, task.id, data, answer)
 
 
+# ---------------------------------------------------------------- Phase 7d: one JSON line per call
+def log_call(stats: dict, started: float, operation: str, who: str, outcome: str, code: str | None,
+             trace_id: str | None) -> dict:
+    """Append one line to config.DISCOVERY_LOG (JSON Lines): ids, codes, counts and times only, never
+    titles, questions or tokens. tools/latency_report.py reads it. Empty DISCOVERY_LOG = no file."""
+    entry = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")[:-4] + "Z",
+             "request_id": stats.get("request_id"), "trace_id": trace_id, "operation": operation, "who": who,
+             "outcome": outcome, "code": code, "duration_ms": round((time.monotonic() - started) * 1000),
+             "attempts": stats.get("attempts", 0), "token_refreshed": stats.get("token_refreshed", False)}
+    entry = {k: v for k, v in entry.items() if v is not None}
+    if config.DISCOVERY_LOG:
+        path = Path(config.DISCOVERY_LOG)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, sort_keys=True) + "\n")
+    return entry
+
+
 # ---------------------------------------------------------------- traced helpers for the seams
 async def call(operation: str, params: dict, trace: list | None, who: str) -> Discovered:
+    stats, started = {}, time.monotonic()
     with span(f"a2a discovery {operation}", {"a2a.operation": operation, "gen_ai.agent.name": who,
                                              "a2a.url": config.DISCOVERY_AGENT_URL}) as s:
+        ctx = s.get_span_context()
+        trace_id = f"{ctx.trace_id:032x}" if ctx.is_valid else None
         try:
-            found = await send(operation, params)
+            found = await send(operation, params, stats)
         except (DiscoveryUnavailable, DiscoveryFailed) as e:
+            log_call(stats, started, operation, who, getattr(e, "outcome", "unavailable"), e.code, trace_id)
             failed(s, str(e))
             if trace is not None:
                 trace.append({"tool": f"a2a:{operation}", "args": params, "result": str(e), "is_error": True,
                               "executed": True, "agent": who})
             raise
-        set_attrs(s, {"a2a.task_id": found.task_id, "a2a.request_id": found.request_id})
+        set_attrs(s, {"a2a.task_id": found.task_id, "a2a.request_id": found.request_id,
+                      "a2a.attempts": stats.get("attempts")})
+        log_call(stats, started, operation, who, "ok", None, trace_id)
     if trace is not None:
         trace.append({"tool": f"a2a:{operation}", "args": params, "result": json.dumps(found.data, ensure_ascii=False),
                       "is_error": False, "executed": True, "agent": who})

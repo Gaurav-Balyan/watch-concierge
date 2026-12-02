@@ -114,6 +114,7 @@ python -m concierge.team "where can I watch the diplomat?"   # look for ">>> ask
 python -m concierge.team --tools                    # each agent's own toolbox (no overlap); full mode shows "(http, as <person>)"
 python -m tools.groq_models                         # model ids your Groq key can use
 python -m tools.mcp_probe device tv_status             # read-only TV check, no model
+python -m tools.latency_report                         # Phase 7d: Agent B calls: p50/p95, errors, retries (logs\discovery.jsonl)
 Get-Content logs\device_mcp.log -Tail 30         # every TV action, with who asked (and idempotent repeats)
 ipconfig | Select-String "IPv4"                  # TV unreachable? the PC must be on the TV's network (see README)
 ping 192.168.1.6                                 # ...and must reach TV_IP; then: python -m tools.cli info

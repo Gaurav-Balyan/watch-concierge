@@ -83,7 +83,8 @@ def agent_b(mode: str, **env):
     log_path.parent.mkdir(exist_ok=True)
     proc_env = {**os.environ, "DISCOVERY_TEST_MODE": "1", "CATALOG_FAKE": mode, "DISCOVERY_PORT": str(port),
                 "STATE_DIR": state, "GROQ_API_KEY": "", "RAPIDAPI_KEY": "not-used-fake-catalog",
-                "OIDC_ISSUER": config.OIDC_ISSUER, "PYTHONIOENCODING": "utf-8", "TRACING": "", **env}
+                "OIDC_ISSUER": config.OIDC_ISSUER, "PYTHONIOENCODING": "utf-8", "TRACING": "",
+                "REQUEST_LOG": "", **env}            # test traffic stays out of Agent B's request log
     with open(log_path, "w", encoding="utf-8") as log:
         proc = subprocess.Popen([str(python), "-m", "discovery_agent"], cwd=B_REPO, env=proc_env,
                                 stdout=log, stderr=subprocess.STDOUT)

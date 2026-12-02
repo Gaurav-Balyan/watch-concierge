@@ -271,3 +271,39 @@ def test_the_current_trace_goes_to_agent_b_in_the_traceparent_header():
     sent = [t for t in fake.traceparents if t]
     assert sent and all(t.startswith("00-4bf92f3577b34da6a3ce929d0e0e4736-") for t in sent), fake.traceparents
 
+
+# ---------------------------------------------------------------- Phase 7d: one JSON line per call
+def test_each_call_to_agent_b_is_one_json_line(tmp_path):
+    log = tmp_path / "discovery.jsonl"
+    saved = config.DISCOVERY_LOG
+    config.DISCOVERY_LOG = str(log)
+    try:
+        with fakeb.agent_b("ok"):
+            run(lookup())
+        with fakeb.agent_b("rate_limited"):
+            run(lookup())
+        with fakeb.agent_b("expired_once"):
+            run(lookup())
+    finally:
+        config.DISCOVERY_LOG = saved
+    ok, limited, refreshed = [json.loads(l) for l in log.read_text().splitlines()]
+    assert ok["operation"] == "lookup_title" and ok["outcome"] == "ok" and ok["who"] == "test"
+    assert ok["attempts"] == 1 and ok["token_refreshed"] is False and ok["duration_ms"] >= 0
+    assert ok["request_id"].startswith("a-") and ok["ts"].endswith("Z")
+    assert limited["outcome"] == "rate_limited" and limited["code"] == "RATE_LIMITED"
+    assert refreshed["outcome"] == "ok" and refreshed["attempts"] == 2 and refreshed["token_refreshed"] is True
+    assert "Friend" not in log.read_text()                       # never a title or a question
+
+
+def test_the_report_reads_the_lines(tmp_path):
+    from tools import latency_report as lr
+    rows = [{"ts": f"2026-12-02T10:00:0{i}Z", "operation": "lookup_title", "outcome": "ok", "duration_ms": d,
+             "attempts": 1 if i else 2, "token_refreshed": False} for i, d in enumerate([100, 200, 300, 4000])]
+    rows.append({"ts": "2026-12-02T10:00:09Z", "operation": "discover", "outcome": "unavailable", "code": "TIMEOUT",
+                 "duration_ms": 45000, "attempts": 1})
+    path = tmp_path / "d.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in rows))
+    text = lr.report(lr.read(path, None))
+    assert "lookup_title" in text and "4.0s" in text and "discover unavailable TIMEOUT: 1" in text
+    assert lr.read(path, "2026-12-02T10:00:05") == rows[-1:]
+

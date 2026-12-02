@@ -20,6 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_agent_b: a system test against the REAL Agent B process (no fake)")
+    from common import config as app_config
+    app_config.DISCOVERY_LOG = ""       # Phase 7d: tests never write to logs/discovery.jsonl (one test sets a temp file)
 
 
 @pytest.fixture(autouse=True)

@@ -20,6 +20,7 @@ from concierge import graph
 import fake_discovery_agent as fakeb
 
 config.STATE_DIR = Path(sys.argv[1])               # the checkpoints of THIS drill
+config.DISCOVERY_LOG = ""                          # test traffic stays out of logs/discovery.jsonl (7d)
 agent.SERVERS = {"device": "evals/srv_device_live.py"}
 command, request, request_id = sys.argv[2], sys.argv[3], sys.argv[4]
 with fakeb.agent_b("ok"):

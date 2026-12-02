@@ -132,6 +132,8 @@ DISCOVERY_AGENT_URL = os.environ.get("DISCOVERY_AGENT_URL", "").rstrip("/")
 DISCOVERY_CLIENT_ID = os.environ.get("DISCOVERY_CLIENT_ID", "concierge-agent")
 DISCOVERY_CLIENT_SECRET = os.environ.get("DISCOVERY_CLIENT_SECRET", "")
 DISCOVERY_AUDIENCE = "discovery-agent"
+# Phase 7d: one JSON line per Agent B call (concierge/discovery.py), read by tools/latency_report.py. Empty = none.
+DISCOVERY_LOG = os.environ.get("DISCOVERY_LOG", str(BASE_DIR / "logs" / "discovery.jsonl"))
 # Seconds Agent A waits for one Agent B task, per operation (contract section 7; measured again in Phase 7).
 DISCOVERY_TIMEOUTS = {"lookup_title": _int("DISCOVERY_TIMEOUT_LOOKUP", 15),
                       "search_youtube": _int("DISCOVERY_TIMEOUT_LOOKUP", 15),

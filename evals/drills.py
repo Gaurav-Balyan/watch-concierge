@@ -47,6 +47,7 @@ def launches() -> int:
 def ask(request: str, agent_b="ok", device="dryrun") -> tuple[str, float]:
     """agent_b: a fake Agent B mode (fake_discovery_agent.py), e.g. ok, down, rate_limited, slow."""
     agent.SERVERS = {"device": f"evals/srv_device_{device}.py"}
+    config.DISCOVERY_LOG = ""          # fake Agent B traffic stays out of logs/discovery.jsonl (Phase 7d)
     start = time.monotonic()
     with fakeb.agent_b(agent_b), contextlib.redirect_stdout(io.StringIO()):   # never the real Agent B
         answer = asyncio.run(graph.run_graph(request, []))

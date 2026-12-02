@@ -155,6 +155,7 @@ def soft_failures(record) -> list[str]:
 
 async def run_once(case, rep: int, retries: int, backoff: float) -> dict:
     agent.SERVERS = {"device": f"evals/srv_device_{case.device}.py"}
+    config.DISCOVERY_LOG = ""          # fake Agent B traffic stays out of logs/discovery.jsonl (Phase 7d)
     with fakeb.agent_b(case.catalog):   # the fake world only: never the real Agent B (or its real catalog)
         return await _run_once(case, rep, retries, backoff)
 
