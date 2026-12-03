@@ -89,6 +89,10 @@ docker exec household-db psql -U postgres -d household -c "select * from househo
 # PRIME_PRESS_PLAY=1        also press Play on Prime title pages (off by default)
 # DISCOVERY_AGENT_URL=http://127.0.0.1:8010   Agent B, the catalog (Phase 6). Empty = every search says "try again later"
 # DISCOVERY_CLIENT_SECRET=...   Agent A's service identity for Agent B (dev value in keycloak\household-realm.json)
+# Phase 8 (Agent B in Azure; A's service token from Microsoft Entra ID instead of Keycloak):
+# DISCOVERY_TOKEN_ISSUER=https://login.microsoftonline.com/<tenant id>/v2.0
+# DISCOVERY_TOKEN_SCOPE=api://discovery-agent/.default
+# DISCOVERY_CLIENT_ID=<concierge-agent app's client id>     DISCOVERY_CLIENT_SECRET=<its Entra secret>
 # (The catalog cache, retries and RAPIDAPI_KEY are Agent B's settings, in its own .env.)
 
 

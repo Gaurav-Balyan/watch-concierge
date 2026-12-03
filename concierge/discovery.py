@@ -85,15 +85,43 @@ def http_client(headers: dict, event_hooks: dict) -> httpx.AsyncClient:
                              event_hooks=event_hooks)
 
 
+def token_http() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=10)
+
+
+_token_endpoints: dict = {}
+
+
+async def token_endpoint(h: httpx.AsyncClient) -> str:
+    """Phase 8a: the issuer's token endpoint, from its OpenID Connect discovery document (Keycloak or Entra ID).
+    The document must name the configured issuer; the endpoint must be https (or http on this PC)."""
+    issuer = config.DISCOVERY_TOKEN_ISSUER
+    if issuer not in _token_endpoints:
+        r = await h.get(f"{issuer}/.well-known/openid-configuration")
+        if r.status_code != 200:
+            raise DiscoveryUnavailable("NO_SERVICE_TOKEN", f"token issuer's discovery document: {r.status_code}")
+        doc = r.json()
+        url = str(doc.get("token_endpoint", ""))
+        local = issuer.startswith(("http://localhost", "http://127.0.0.1"))
+        if str(doc.get("issuer", "")).rstrip("/") != issuer or not (url.startswith("https://") or
+                                                                     (local and url.startswith("http://"))):
+            raise DiscoveryUnavailable("NO_SERVICE_TOKEN", "the token issuer's discovery document does not match")
+        _token_endpoints[issuer] = url
+    return _token_endpoints[issuer]
+
+
 async def fetch_service_token() -> tuple[str, float]:
-    """(access token, expires at). Client credentials for Agent A's service identity (ADR-005)."""
+    """(access token, expires at). Client credentials for Agent A's service identity (ADR-005), from
+    Keycloak (default) or Microsoft Entra ID (Phase 8: DISCOVERY_TOKEN_ISSUER + DISCOVERY_TOKEN_SCOPE)."""
     if not config.DISCOVERY_CLIENT_SECRET:
         raise DiscoveryUnavailable("NO_SERVICE_TOKEN", "DISCOVERY_CLIENT_SECRET is not set")
-    url = f"{config.OIDC_ISSUER}/protocol/openid-connect/token"
+    form = {"grant_type": "client_credentials", "client_id": config.DISCOVERY_CLIENT_ID,
+            "client_secret": config.DISCOVERY_CLIENT_SECRET}
+    if config.DISCOVERY_TOKEN_SCOPE:
+        form["scope"] = config.DISCOVERY_TOKEN_SCOPE
     try:
-        async with httpx.AsyncClient(timeout=10) as h:
-            r = await h.post(url, data={"grant_type": "client_credentials", "client_id": config.DISCOVERY_CLIENT_ID,
-                                        "client_secret": config.DISCOVERY_CLIENT_SECRET})
+        async with token_http() as h:
+            r = await h.post(await token_endpoint(h), data=form)
     except httpx.HTTPError as e:
         raise DiscoveryUnavailable("NO_SERVICE_TOKEN", f"token issuer unreachable ({type(e).__name__})") from None
     if r.status_code != 200:
@@ -111,6 +139,7 @@ def reset():
     """Forget the cached token and Agent Card (tests; or after Agent B was redeployed)."""
     _token.update(value=None, expires_at=0.0)
     _cards.clear()
+    _token_endpoints.clear()
 
 
 async def service_token(force: bool = False) -> str:

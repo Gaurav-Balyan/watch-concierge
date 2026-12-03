@@ -7,8 +7,10 @@ Run:  python -m pytest tests/test_discovery_client.py -q
 import asyncio
 import json
 import sys
+import time
 from pathlib import Path
 
+import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -307,3 +309,56 @@ def test_the_report_reads_the_lines(tmp_path):
     assert "lookup_title" in text and "4.0s" in text and "discover unavailable TIMEOUT: 1" in text
     assert lr.read(path, "2026-12-02T10:00:05") == rows[-1:]
 
+
+
+# ---------------------------------------------------------------- Phase 8a: the token issuer may be Entra ID
+ENTRA = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
+
+
+def issuer_transport(issuer, seen, token_endpoint=None, names=None):
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return httpx.Response(200, json={"issuer": names or issuer,
+                                             "token_endpoint": token_endpoint or f"{issuer}/oauth2/v2.0/token"})
+        return httpx.Response(200, json={"access_token": "t", "expires_in": 3599, "token_type": "Bearer"})
+    return httpx.MockTransport(handle)
+
+
+def use_issuer(monkeypatch, issuer, scope, transport):
+    monkeypatch.setattr(config, "DISCOVERY_TOKEN_ISSUER", issuer)
+    monkeypatch.setattr(config, "DISCOVERY_TOKEN_SCOPE", scope)
+    monkeypatch.setattr(config, "DISCOVERY_CLIENT_SECRET", "s3cret")
+    monkeypatch.setattr(discovery, "token_http", lambda: httpx.AsyncClient(transport=transport))
+    discovery.reset()
+
+
+def test_an_entra_token_asks_for_the_scope_at_the_discovered_endpoint(monkeypatch):
+    seen = []
+    use_issuer(monkeypatch, ENTRA, "api://discovery-agent/.default", issuer_transport(ENTRA, seen))
+    token, expires = asyncio.run(discovery.fetch_service_token())
+    asyncio.run(discovery.fetch_service_token())
+    assert token == "t" and expires > time.time() + 3000
+    paths = [r.url.path for r in seen]
+    assert paths.count("/11111111-2222-3333-4444-555555555555/v2.0/.well-known/openid-configuration") == 1   # cached
+    post = [r for r in seen if r.method == "POST"][0]
+    form = dict(x.split("=", 1) for x in post.content.decode().split("&"))
+    assert form["scope"] == "api%3A%2F%2Fdiscovery-agent%2F.default" and form["grant_type"] == "client_credentials"
+    discovery.reset()
+
+
+def test_keycloak_needs_no_scope(monkeypatch):
+    seen, kc = [], "http://localhost:8080/realms/household"
+    use_issuer(monkeypatch, kc, "", issuer_transport(kc, seen, token_endpoint=f"{kc}/protocol/openid-connect/token"))
+    asyncio.run(discovery.fetch_service_token())
+    post = [r for r in seen if r.method == "POST"][0]
+    assert str(post.url) == f"{kc}/protocol/openid-connect/token" and b"scope" not in post.content
+    discovery.reset()
+
+
+def test_a_discovery_document_that_does_not_match_gives_no_token(monkeypatch):
+    for kwargs in ({"names": "https://evil.example/v2.0"}, {"token_endpoint": "http://login.microsoftonline.com/t"}):
+        use_issuer(monkeypatch, ENTRA, "x", issuer_transport(ENTRA, [], **kwargs))
+        with pytest.raises(discovery.DiscoveryUnavailable, match="does not match"):
+            asyncio.run(discovery.fetch_service_token())
+    discovery.reset()

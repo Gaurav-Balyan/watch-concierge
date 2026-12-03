@@ -132,6 +132,11 @@ DISCOVERY_AGENT_URL = os.environ.get("DISCOVERY_AGENT_URL", "").rstrip("/")
 DISCOVERY_CLIENT_ID = os.environ.get("DISCOVERY_CLIENT_ID", "concierge-agent")
 DISCOVERY_CLIENT_SECRET = os.environ.get("DISCOVERY_CLIENT_SECRET", "")
 DISCOVERY_AUDIENCE = "discovery-agent"
+# Phase 8a: the issuer of that service token, if not Keycloak: Microsoft Entra ID when Agent B runs in Azure
+# (https://login.microsoftonline.com/<tenant id>/v2.0). Its token endpoint comes from its discovery document.
+# DISCOVERY_TOKEN_SCOPE: what to ask for; Entra needs "api://discovery-agent/.default", Keycloak nothing.
+DISCOVERY_TOKEN_ISSUER = os.environ.get("DISCOVERY_TOKEN_ISSUER", "").rstrip("/") or OIDC_ISSUER
+DISCOVERY_TOKEN_SCOPE = os.environ.get("DISCOVERY_TOKEN_SCOPE", "")
 # Phase 7d: one JSON line per Agent B call (concierge/discovery.py), read by tools/latency_report.py. Empty = none.
 DISCOVERY_LOG = os.environ.get("DISCOVERY_LOG", str(BASE_DIR / "logs" / "discovery.jsonl"))
 # Seconds Agent A waits for one Agent B task, per operation (contract section 7; measured again in Phase 7).
