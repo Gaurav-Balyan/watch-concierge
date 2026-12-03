@@ -23,6 +23,7 @@ import json
 import re
 
 from concierge import discovery
+from concierge.chaos import crash as crash_point
 from concierge import engine
 from concierge import recorder
 
@@ -139,6 +140,7 @@ async def play_title(params: dict, trace: list | None) -> str | None:
         matches = await discovery.lookup_title(title, year, trace, who)           # a year ONLY if typed
     except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed):
         return LOOKUP_FAILED                        # a SYSTEM problem, never "not found"
+    crash_point("play", "after_lookup")             # Phase 7g drill: Agent B answered, the TV is not touched yet
     decision = _decide(matches, title, year, wanted)
     if not isinstance(decision, tuple):
         return decision                             # a question or "not found": the TV is not needed

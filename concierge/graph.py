@@ -96,6 +96,7 @@ from mcp.shared.exceptions import MCPError
 from opentelemetry import trace as otel
 
 from concierge import engine
+from concierge.chaos import crash as crash_point
 from common import config
 from common import login
 from concierge import skill_agents
@@ -133,12 +134,8 @@ class Run:
 
 
 def chaos(name: str, when: str):
-    """Failure drill: CHAOS_CRASH=<node>[:before|after] kills the process right there, like a power cut
-    (os._exit: no cleanup, no exception handlers, no last checkpoint)."""
-    target, _, at = config.CHAOS_CRASH.partition(":")
-    if target == name and (at or "before") == when:
-        print(f"[chaos] CHAOS_CRASH={config.CHAOS_CRASH}: killing the process {when} node {name!r}", flush=True)
-        os._exit(70)
+    """Failure drill: CHAOS_CRASH=<node>[:before|after] kills the process right there (concierge/chaos.py)."""
+    crash_point(name, when)
 
 
 def node(name):

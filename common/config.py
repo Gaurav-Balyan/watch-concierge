@@ -170,5 +170,6 @@ GROQ_MAX_RETRIES = _int("GROQ_MAX_RETRIES", 2)
 # the full connect loop (~40-90 s) was wasted. Raise this if a TV in standby is reported unreachable.
 TV_WAKE_WINDOW = _int("TV_WAKE_WINDOW", 25)
 # Failure drills ONLY (never set this in .env for normal use): crash the process at a graph node.
-# "suggest" = crash as the node starts; "play:after" = crash after the node's work, before it is saved.
+# "suggest" = crash as the node starts; "play:after" = crash after the node's work, before it is saved;
+# "play:after_lookup" = after Agent B answered, before the TV is touched (Phase 7g). See concierge/chaos.py.
 CHAOS_CRASH = os.environ.get("CHAOS_CRASH", "")

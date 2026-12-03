@@ -114,6 +114,23 @@ def test_crash_after_play_then_resume_launches_once():
     shutil.rmtree(state, ignore_errors=True)
 
 
+def test_crash_after_agent_b_answered_then_resume_launches_once():
+    # Phase 7g: Agent B answered, then the process died BEFORE the TV was touched. Nothing of the play node
+    # was saved, so the resume runs it again from its first line: a new lookup, then exactly one launch.
+    state, request_id = fresh_state(), rid("drill-lookup")
+    first = drill(state, "run", "play The Friend 2025", request_id, crash="play:after_lookup")
+    assert first.returncode == 70, (first.returncode, first.stdout[-500:], first.stderr[-500:])
+    assert "killing the process after lookup" in first.stdout and "ANSWER" not in first.stdout
+    assert launches() == []                               # the TV was never touched
+
+    resumed = drill(state, "resume", "-", request_id)
+    assert resumed.returncode == 0, resumed.stderr[-800:]
+    assert "next: play" in resumed.stdout
+    assert "not sent a second time" not in resumed.stdout  # a first launch, not a recognised repeat
+    assert launches() == [FRIEND], launches()
+    shutil.rmtree(state, ignore_errors=True)
+
+
 def test_a_new_request_may_play_the_same_title_again():
     state = fresh_state()
     for request_id in (rid("drill-a"), rid("drill-b")):    # two separate requests = two keys

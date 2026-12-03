@@ -124,7 +124,7 @@ ping 192.168.1.6                                 # ...and must reach TV_IP; then
 # 9. TESTS, EVALS, DRILLS (close the device and taste windows first: the tests start their own copies)
 # -----------------------------------------------------------------------------------------------------
 python -m pytest tests                                              # all tests (Keycloak + Postgres up; a fake Agent B)
-python evals\drills.py                                              # 6 failure drills, ~1 min, no Groq/TV/Agent B
+python evals\drills.py                                              # 7 failure drills, ~1 min, no Groq/TV/Agent B
 python evals\run_evals.py --agent graph --reps 3 --label graph      # evals: fake TV + fake Agent B, real Groq
 python evals\run_evals.py --compare evals\results\<A>.json evals\results\<B>.json
 python evals\selftest.py                                            # proves the eval checks themselves

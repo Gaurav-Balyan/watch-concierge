@@ -4,6 +4,8 @@ what the person would be told, how long it took, and whether anything happened t
 
     python evals/drills.py              all drills (about a minute; no Groq, no TV, no Agent B, no RapidAPI)
     python evals/drills.py 1,4          some of them
+    (#2, Phase 7g: the crash after Agent B answered; the same drill with the REAL Agent B process is
+    tests/test_with_agent_b.py::test_recovery_crash_after_agent_b_answered)
 
 Each drill uses the eval fakes (a fake Agent B, in-process, and a fake TV). The catalog's own cache, retries
 and circuit breaker are Agent B's since Phase 6: its repo drills those. Every pretend TV launch is counted, so a
@@ -77,6 +79,22 @@ def drill_crash_and_resume():
     return ok, answer, took, f"exit {first.returncode}, then resumed; TV launches: {launches()}"
 
 
+def drill_crash_after_agent_b():
+    """The process is KILLED after Agent B answered, before the TV was touched (Phase 7g).
+    Good: the resume asks Agent B again and launches exactly ONCE; nothing was launched before the crash."""
+    state, rid = tempfile.mkdtemp(prefix="drill_"), graph.new_request_id()
+    LAUNCHES.unlink(missing_ok=True)
+    start = time.monotonic()
+    first = driver(state, "run", "play The Friend 2025", rid, crash="play:after_lookup")
+    before = launches()
+    second = driver(state, "resume", "-", rid)
+    took = time.monotonic() - start
+    shutil.rmtree(state, ignore_errors=True)
+    answer = second.stdout.split("ANSWER: ")[-1].strip()
+    ok = first.returncode == 70 and before == 0 and second.returncode == 0 and launches() == 1
+    return ok, answer, took, f"exit {first.returncode}, TV launches before resume: {before}, after: {launches()}"
+
+
 def drill_server_dies():
     """The TV's MCP server dies as it starts (like a restart). Good: the play node is retried
     and the request works; nothing is launched twice."""
@@ -119,7 +137,7 @@ def drill_tv_unreachable():
     return "Nothing was launched" in answer, answer, took, "TV_UNREACHABLE path"
 
 
-DRILLS = [drill_crash_and_resume, drill_server_dies, drill_agent_b_down, drill_agent_b_rate_limited,
+DRILLS = [drill_crash_and_resume, drill_crash_after_agent_b, drill_server_dies, drill_agent_b_down, drill_agent_b_rate_limited,
           drill_agent_b_slow, drill_tv_unreachable]
 
 

@@ -14,11 +14,15 @@ the two real programs agree, and that the time limits nest across them (Phase 7a
     catalog-mcp dies   provider_error CATALOG_UNAVAILABLE, and the next request works again
     bad token          401, one new token, still 401: UNAUTHORIZED
     no model key       discover answers provider_error MISCONFIGURED (Agent B never calls a model here)
+    Phase 7g, RECOVERY DRILLS (Agent A killed mid-request, then resumed; Agent B keeps running):
+    crash after B      killed after Agent B answered, before the TV: the resume asks Agent B again, launches once
+    crash after play   killed after the TV command, before the checkpoint: asks again, the repeat is recognised
 
 Skipped when Agent B's repository, its Python or Keycloak is not there.
 Agent B's Python: AGENT_B_PYTHON, else the conda env "discovery-agent" next to this one's.
 """
 import asyncio
+import json
 import os
 import shutil
 import socket
@@ -221,3 +225,68 @@ def test_discover_without_a_model_key_says_so():
     with agent_b("ok") as url, pointed_at(url):
         e = fails_with(discovery.discover("Where is The Friend streaming?", None, "test"), discovery.DiscoveryFailed)
     assert e.outcome == "provider_error" and e.code == "MISCONFIGURED", e
+
+
+# ----------------------------------------------------------------- Phase 7g: recovery drills, two processes
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def launches() -> list[str]:
+    from eval_servers import EVAL_STATE                 # the fake LIVE TV writes every pretend launch here
+    path = EVAL_STATE / "launches.log"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+def drill(url: str, state: str, command: str, request: str, request_id: str, crash: str = ""):
+    """Agent A's graph in its own process (tests/drill_driver.py), against the real Agent B at `url`."""
+    env = {**os.environ, "CHAOS_CRASH": crash, "TRACING": "", "DRILL_AGENT_B_URL": url}
+    return subprocess.run([sys.executable, str(ROOT / "tests" / "drill_driver.py"), state, command, request,
+                           request_id], cwd=ROOT, env=env, capture_output=True, text=True, timeout=180)
+
+
+def lookups(log: Path) -> list[dict]:
+    """Agent B's own record of the lookup_title requests it answered (its request log, Phase 7d)."""
+    if not log.exists():
+        return []
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [r for r in rows if r.get("operation") == "lookup_title"]
+
+
+def recovery_drill(crash: str):
+    need(keycloak_up(), "Keycloak not reachable")
+    from eval_servers import EVAL_STATE
+    (EVAL_STATE / "launches.log").unlink(missing_ok=True)
+    state = tempfile.mkdtemp(prefix="wc_drill7g_")
+    log = Path(tempfile.mkdtemp(prefix="agent_b_log_")) / "requests.jsonl"
+    request_id = f"drill7g-{os.getpid()}-{os.urandom(3).hex()}"
+    with agent_b("ok", REQUEST_LOG=str(log)) as url:
+        first = drill(url, state, "run", "play The Friend 2025", request_id, crash=crash)
+        after_crash = launches()
+        resumed = drill(url, state, "resume", "-", request_id)
+    shutil.rmtree(state, ignore_errors=True)
+    assert first.returncode == 70, (first.returncode, first.stdout[-500:], first.stderr[-500:])
+    assert "ANSWER" not in first.stdout
+    assert resumed.returncode == 0, (resumed.stdout[-800:], resumed.stderr[-800:])
+    assert "next: play" in resumed.stdout
+    assert "Netflix" in resumed.stdout.split("ANSWER: ")[-1]
+    return first, resumed, after_crash, launches(), lookups(log), request_id
+
+
+def test_recovery_crash_after_agent_b_answered():
+    first, resumed, after_crash, after, seen, request_id = recovery_drill("play:after_lookup")
+    assert "killing the process after lookup" in first.stdout
+    assert after_crash == []                                       # the TV was never touched before the crash
+    assert after == [FRIEND]                                       # one launch, by the resumed run
+    # Agent B answered twice, for the SAME request: once before the crash, once on resume (nothing of the
+    # play node was saved, so it runs again from its first line). Agent B's answers are never cached in A.
+    assert [r["request_id"] for r in seen] == [request_id, request_id], seen
+    assert all(r["outcome"] == "ok" for r in seen), seen
+    assert "not sent a second time" not in resumed.stdout
+
+
+def test_recovery_crash_after_the_tv_command():
+    first, resumed, after_crash, after, seen, request_id = recovery_drill("play:after")
+    assert after_crash == [FRIEND]                                 # the TV command WAS sent before the crash
+    assert after == [FRIEND]                                       # STILL one: the idempotency key was recognised
+    assert [r["request_id"] for r in seen] == [request_id, request_id], seen
+    assert "not sent a second time" in resumed.stdout, resumed.stdout[-500:]
