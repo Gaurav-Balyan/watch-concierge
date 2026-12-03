@@ -234,15 +234,26 @@ async def run_suite(cases, reps: int, delay: float = 0, retries: int = 3, backof
 
 # ---------------------------------------------------------------- reporting
 
+def agent_b_calls(trace) -> Counter:
+    """Calls to Agent B in one run, by operation (trace entries named "a2a:<operation>").
+
+    Worked out from the trace, so results saved before this existed still report it (as zero
+    for runs made before Agent B: their catalog lookups were local tools)."""
+    return Counter(t["tool"][4:] for t in (trace or []) if str(t.get("tool", "")).startswith("a2a:"))
+
+
 def summarize(results) -> dict:
     per_case = {}
     for r in results["runs"]:
         d = per_case.setdefault(r["case"], {"name": r["name"], "pass": 0, "fail": 0, "infra": 0,
                                             "hard": Counter(), "soft": Counter(), "detail": {},
-                                            "calls": [], "seconds": []})
+                                            "calls": [], "seconds": [], "b_calls": [], "b_ops": Counter()})
         if r.get("model_calls") is not None and r["status"] != "infra_error":
             d["calls"].append(r["model_calls"])
             d["seconds"].append(r["seconds"])
+            b = agent_b_calls(r.get("trace"))
+            d["b_calls"].append(sum(b.values()))
+            d["b_ops"].update(b)
         if r["status"] == "infra_error":
             d["infra"] += 1
             continue
@@ -258,7 +269,22 @@ def summarize(results) -> dict:
 def cost_text(d) -> str:
     if not d.get("calls"):
         return ""
-    return f"{sum(d['calls']) / len(d['calls']):4.1f} calls {sum(d['seconds']) / len(d['seconds']):5.1f}s"
+    text = f"{sum(d['calls']) / len(d['calls']):4.1f} calls {sum(d['seconds']) / len(d['seconds']):5.1f}s"
+    if any(d.get("b_calls", [])):
+        text += f" {sum(d['b_calls']) / len(d['b_calls']):3.1f} to B"
+    return text
+
+
+def agent_b_text(per_case) -> str:
+    """One line: Agent B calls per run on average, and how they split by operation."""
+    runs = [c for d in per_case.values() for c in d.get("b_calls", [])]
+    if not runs:
+        return ""
+    ops = Counter()
+    for d in per_case.values():
+        ops.update(d.get("b_ops", Counter()))
+    split = ", ".join(f"{op} {n}" for op, n in ops.most_common()) or "none"
+    return f"{sum(runs) / len(runs):.2f} per run ({split})"
 
 
 def rate_text(d) -> str:
@@ -291,6 +317,8 @@ def report(results, show: bool = False) -> int:
     print(f"\nOverall: {total_pass}/{total_runs} runs passed all hard checks"
           + (f"  ({infra} infra run(s) excluded)" if infra else "")
           + (f"; {sum(all_calls) / len(all_calls):.1f} model calls per run on average" if all_calls else ""))
+    if agent_b_text(per_case):
+        print("Calls to Agent B: " + agent_b_text(per_case))
     if m["reps"] < 5:
         print("Note: with few repetitions, a difference of one run is within noise.")
 
@@ -348,6 +376,9 @@ def compare(a: dict, b: dict):
         print("\nHard-check failures (count in A -> count in B):")
         for k in keys:
             print(f"  {k:<34} {ca.get(k, 0)} -> {cb.get(k, 0)}")
+    ta, tb = agent_b_text(sa), agent_b_text(sb)
+    if ta or tb:
+        print(f"\nCalls to Agent B\n  run A  {ta or 'none recorded'}\n  run B  {tb or 'none recorded'}")
     print("\nTreat differences of a single run as noise unless you used 5 or more repetitions.")
 
 
