@@ -125,19 +125,52 @@ async def fetch_service_token() -> tuple[str, float]:
     except httpx.HTTPError as e:
         raise DiscoveryUnavailable("NO_SERVICE_TOKEN", f"token issuer unreachable ({type(e).__name__})") from None
     if r.status_code != 200:
-        raise DiscoveryUnavailable("NO_SERVICE_TOKEN", f"token issuer refused ({r.status_code})")
+        why = ""
+        try:                                        # the issuer's error code (Entra: AADSTS7000215 = invalid secret)
+            body = r.json()
+            code = re.search(r"AADSTS\d+", str(body.get("error_description", "")))
+            why = f": {body.get('error', '')}{' ' + code.group(0) if code else ''}"
+        except ValueError:
+            pass
+        raise DiscoveryUnavailable("NO_SERVICE_TOKEN", f"token issuer refused ({r.status_code}{why})")
     body = r.json()
     return body["access_token"], time.time() + float(body.get("expires_in", 60))
 
 
 token_source = fetch_service_token
 _token: dict = {"value": None, "expires_at": 0.0}
+LOCAL_URLS = ("http://127.0.0.1", "http://localhost")
+_last_answer: dict = {"at": None}          # monotonic time Agent B last answered (Phase 8f: wake it when idle)
+
+
+async def probe(url: str, timeout: float) -> None:
+    """GET <Agent B>/healthz: public, no token. Any HTTP answer means it is up; a connection error is left to the
+    real call to report (UNREACHABLE)."""
+    async with http_client({}, {}) as h:
+        await h.get(f"{url}/healthz", timeout=timeout)
+
+
+async def wake(stats: dict) -> None:
+    """Phase 8f: if Agent B has been quiet longer than DISCOVERY_WAKE_AFTER, it has probably scaled to zero in
+    Azure: let it start (up to DISCOVERY_WAKE_TIMEOUT) BEFORE the call that has a deadline."""
+    last, after, url = _last_answer["at"], config.DISCOVERY_WAKE_AFTER, config.DISCOVERY_AGENT_URL
+    if not after or not url or url.startswith(LOCAL_URLS) or (last is not None and time.monotonic() - last < after):
+        return                                       # on this PC Agent B never scales to zero
+    start = time.monotonic()
+    with span("a2a wake", {"a2a.url": config.DISCOVERY_AGENT_URL}) as s:
+        try:
+            await probe(config.DISCOVERY_AGENT_URL, config.DISCOVERY_WAKE_TIMEOUT)
+        except httpx.HTTPError as e:
+            set_attrs(s, {"a2a.wake_error": type(e).__name__})
+        stats["wake_ms"] = round((time.monotonic() - start) * 1000)
+        set_attrs(s, {"a2a.wake_ms": stats["wake_ms"]})
 _cards: dict = {}
 
 
 def reset():
     """Forget the cached token and Agent Card (tests; or after Agent B was redeployed)."""
     _token.update(value=None, expires_at=0.0)
+    _last_answer["at"] = None
     _cards.clear()
     _token_endpoints.clear()
 
@@ -317,7 +350,8 @@ def log_call(stats: dict, started: float, operation: str, who: str, outcome: str
     entry = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")[:-4] + "Z",
              "request_id": stats.get("request_id"), "trace_id": trace_id, "operation": operation, "who": who,
              "outcome": outcome, "code": code, "duration_ms": round((time.monotonic() - started) * 1000),
-             "attempts": stats.get("attempts", 0), "token_refreshed": stats.get("token_refreshed", False)}
+             "attempts": stats.get("attempts", 0), "token_refreshed": stats.get("token_refreshed", False),
+             "wake_ms": stats.get("wake_ms")}
     entry = {k: v for k, v in entry.items() if v is not None}
     if config.DISCOVERY_LOG:
         path = Path(config.DISCOVERY_LOG)
@@ -335,14 +369,18 @@ async def call(operation: str, params: dict, trace: list | None, who: str) -> Di
         ctx = s.get_span_context()
         trace_id = f"{ctx.trace_id:032x}" if ctx.is_valid else None
         try:
+            await wake(stats)
             found = await send(operation, params, stats)
         except (DiscoveryUnavailable, DiscoveryFailed) as e:
+            if isinstance(e, DiscoveryFailed):
+                _last_answer["at"] = time.monotonic()        # it answered (with an error): it is awake
             log_call(stats, started, operation, who, getattr(e, "outcome", "unavailable"), e.code, trace_id)
             failed(s, str(e))
             if trace is not None:
                 trace.append({"tool": f"a2a:{operation}", "args": params, "result": str(e), "is_error": True,
                               "executed": True, "agent": who})
             raise
+        _last_answer["at"] = time.monotonic()
         set_attrs(s, {"a2a.task_id": found.task_id, "a2a.request_id": found.request_id,
                       "a2a.attempts": stats.get("attempts")})
         log_call(stats, started, operation, who, "ok", None, trace_id)

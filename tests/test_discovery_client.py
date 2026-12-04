@@ -362,3 +362,59 @@ def test_a_discovery_document_that_does_not_match_gives_no_token(monkeypatch):
         with pytest.raises(discovery.DiscoveryUnavailable, match="does not match"):
             asyncio.run(discovery.fetch_service_token())
     discovery.reset()
+
+
+# ---------------------------------------------------------------- Phase 8f: wake an Agent B that scaled to zero
+def test_a_quiet_agent_b_is_woken_first_then_not_again(monkeypatch):
+    probes = []
+
+    async def counted(url, timeout):
+        probes.append((url, timeout))
+    monkeypatch.setattr(discovery, "probe", counted)
+    monkeypatch.setattr(config, "DISCOVERY_LOG", "")
+    with fakeb.agent_b("ok"):
+        run(lambda: discovery.lookup_title("The Friend", None, None, "test"))     # first call: never heard of B
+        run(lambda: discovery.lookup_title("The Friend", None, None, "test"))     # it just answered: no wake
+        assert len(probes) == 1 and probes[0][1] == config.DISCOVERY_WAKE_TIMEOUT
+        discovery._last_answer["at"] -= config.DISCOVERY_WAKE_AFTER + 1           # quiet for longer than that
+        run(lambda: discovery.lookup_title("The Friend", None, None, "test"))
+        assert len(probes) == 2
+
+
+def test_a_failed_wake_does_not_stop_the_call_and_the_log_shows_the_wake(monkeypatch, tmp_path):
+    async def refused(url, timeout):
+        raise httpx.ConnectError("refused")
+    monkeypatch.setattr(discovery, "probe", refused)
+    log = tmp_path / "discovery.jsonl"
+    monkeypatch.setattr(config, "DISCOVERY_LOG", str(log))
+    with fakeb.agent_b("ok"):
+        out = run(lambda: discovery.lookup_title("The Friend", None, None, "test"))
+    assert out                                                   # the real call still ran and worked
+    line = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert "wake_ms" in line and line["outcome"] == "ok"
+
+
+def test_wake_can_be_switched_off(monkeypatch):
+    probes = []
+
+    async def counted(url, timeout):
+        probes.append(url)
+    monkeypatch.setattr(discovery, "probe", counted)
+    monkeypatch.setattr(config, "DISCOVERY_WAKE_AFTER", 0)
+    with fakeb.agent_b("ok"):
+        run(lambda: discovery.lookup_title("The Friend", None, None, "test"))
+    assert probes == []
+
+
+def test_an_agent_b_on_this_pc_is_never_woken(monkeypatch):
+    probes = []
+
+    async def counted(url, timeout):
+        probes.append(url)
+    monkeypatch.setattr(discovery, "probe", counted)
+    for url in ("http://127.0.0.1:8010", "http://localhost:8010"):
+        monkeypatch.setattr(config, "DISCOVERY_AGENT_URL", url)
+        discovery.reset()
+        asyncio.run(discovery.wake({}))
+    assert probes == []
+    discovery.reset()

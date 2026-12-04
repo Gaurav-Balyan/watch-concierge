@@ -88,7 +88,11 @@ def agent_b(mode: str, **env):
     proc_env = {**os.environ, "DISCOVERY_TEST_MODE": "1", "CATALOG_FAKE": mode, "DISCOVERY_PORT": str(port),
                 "STATE_DIR": state, "GROQ_API_KEY": "", "RAPIDAPI_KEY": "not-used-fake-catalog",
                 "OIDC_ISSUER": config.OIDC_ISSUER, "PYTHONIOENCODING": "utf-8", "TRACING": "",
-                "REQUEST_LOG": "", **env}            # test traffic stays out of Agent B's request log
+                "REQUEST_LOG": "",                   # test traffic stays out of Agent B's request log
+                # Phase 8: this local Agent B checks KEYCLOAK tokens, whatever its .env says for Azure (Entra).
+                # Environment variables win over .env, so these pin it.
+                "DISCOVERY_AUDIENCE": "discovery-agent", "ACCESS_FILE": "config/access.json",
+                "OIDC_JWKS_URL": "", "DISCOVERY_PUBLIC_URL": "", "DISCOVERY_HOST": "127.0.0.1", **env}
     with open(log_path, "w", encoding="utf-8") as log:
         proc = subprocess.Popen([str(python), "-m", "discovery_agent"], cwd=B_REPO, env=proc_env,
                                 stdout=log, stderr=subprocess.STDOUT)
@@ -118,16 +122,21 @@ def agent_b(mode: str, **env):
 def pointed_at(url: str, token_source=None):
     """Agent A's real client, pointed at `url`, with its real service token (or a stand-in)."""
     saved = (config.DISCOVERY_AGENT_URL, config.DISCOVERY_CLIENT_SECRET, dict(config.DISCOVERY_TIMEOUTS),
-             discovery.token_source)
+             discovery.token_source, config.DISCOVERY_CLIENT_ID, config.DISCOVERY_TOKEN_ISSUER,
+             config.DISCOVERY_TOKEN_SCOPE)
     config.DISCOVERY_AGENT_URL = url
-    config.DISCOVERY_CLIENT_SECRET = config.DISCOVERY_CLIENT_SECRET or "concierge-agent-dev-secret"   # the realm's dev value
+    # The local Agent B checks KEYCLOAK tokens: always the realm's client and dev secret here, even when .env
+    # points Agent A at the Azure Agent B with an Entra ID identity (Phase 8).
+    config.DISCOVERY_CLIENT_ID, config.DISCOVERY_CLIENT_SECRET = "concierge-agent", "concierge-agent-dev-secret"
+    config.DISCOVERY_TOKEN_ISSUER, config.DISCOVERY_TOKEN_SCOPE = config.OIDC_ISSUER, ""
     if token_source:
         discovery.token_source = token_source
     discovery.reset()
     try:
         yield
     finally:
-        (config.DISCOVERY_AGENT_URL, config.DISCOVERY_CLIENT_SECRET, timeouts, discovery.token_source) = saved
+        (config.DISCOVERY_AGENT_URL, config.DISCOVERY_CLIENT_SECRET, timeouts, discovery.token_source,
+         config.DISCOVERY_CLIENT_ID, config.DISCOVERY_TOKEN_ISSUER, config.DISCOVERY_TOKEN_SCOPE) = saved
         config.DISCOVERY_TIMEOUTS.clear()
         config.DISCOVERY_TIMEOUTS.update(timeouts)
         discovery.reset()
@@ -239,7 +248,10 @@ def launches() -> list[str]:
 
 def drill(url: str, state: str, command: str, request: str, request_id: str, crash: str = ""):
     """Agent A's graph in its own process (tests/drill_driver.py), against the real Agent B at `url`."""
-    env = {**os.environ, "CHAOS_CRASH": crash, "TRACING": "", "DRILL_AGENT_B_URL": url}
+    env = {**os.environ, "CHAOS_CRASH": crash, "TRACING": "", "DRILL_AGENT_B_URL": url,
+           # the local Agent B checks Keycloak tokens (see pointed_at), whatever .env says
+           "DISCOVERY_CLIENT_ID": "concierge-agent", "DISCOVERY_CLIENT_SECRET": "concierge-agent-dev-secret",
+           "DISCOVERY_TOKEN_ISSUER": config.OIDC_ISSUER, "DISCOVERY_TOKEN_SCOPE": ""}
     return subprocess.run([sys.executable, str(ROOT / "tests" / "drill_driver.py"), state, command, request,
                            request_id], cwd=ROOT, env=env, capture_output=True, text=True, timeout=180)
 

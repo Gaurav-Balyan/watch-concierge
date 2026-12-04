@@ -176,9 +176,10 @@ def service_token() -> str:
     import urllib.parse
     import urllib.request
     from common import config
-    data = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": config.DISCOVERY_CLIENT_ID,
-                                   "client_secret": os.environ.get("DISCOVERY_CLIENT_SECRET")
-                                   or "concierge-agent-dev-secret"}).encode()      # the realm file's dev value
+    # Always the KEYCLOAK realm's client and dev value: since Phase 8, .env may hold Agent A's Entra ID identity
+    # (for the Agent B in Azure), which Keycloak does not know.
+    data = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": "concierge-agent",
+                                   "client_secret": "concierge-agent-dev-secret"}).encode()
     try:
         with urllib.request.urlopen(f"{config.OIDC_ISSUER}/protocol/openid-connect/token", data, timeout=10) as r:
             return json.loads(r.read())["access_token"]

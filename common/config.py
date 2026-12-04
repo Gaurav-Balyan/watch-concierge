@@ -137,6 +137,12 @@ DISCOVERY_AUDIENCE = "discovery-agent"
 # DISCOVERY_TOKEN_SCOPE: what to ask for; Entra needs "api://discovery-agent/.default", Keycloak nothing.
 DISCOVERY_TOKEN_ISSUER = os.environ.get("DISCOVERY_TOKEN_ISSUER", "").rstrip("/") or OIDC_ISSUER
 DISCOVERY_TOKEN_SCOPE = os.environ.get("DISCOVERY_TOKEN_SCOPE", "")
+# Phase 8f: Agent B in Azure scales to ZERO when idle; its cold start measured 27 s (Azure: place, pull, unpack),
+# longer than our 15 s lookup deadline. So when Agent B has not answered for DISCOVERY_WAKE_AFTER seconds, we
+# first call its public /healthz (no token) and wait up to DISCOVERY_WAKE_TIMEOUT for it, then make the real call
+# with the normal deadline. Awake: ~0.3 s extra. 0 = never wake.
+DISCOVERY_WAKE_AFTER = _int("DISCOVERY_WAKE_AFTER", 240)
+DISCOVERY_WAKE_TIMEOUT = _int("DISCOVERY_WAKE_TIMEOUT", 60)
 # Phase 7d: one JSON line per Agent B call (concierge/discovery.py), read by tools/latency_report.py. Empty = none.
 DISCOVERY_LOG = os.environ.get("DISCOVERY_LOG", str(BASE_DIR / "logs" / "discovery.jsonl"))
 # Seconds Agent A waits for one Agent B task, per operation (contract section 7; measured again in Phase 7).
