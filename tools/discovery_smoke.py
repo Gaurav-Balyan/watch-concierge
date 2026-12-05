@@ -13,6 +13,7 @@ import sys
 import time
 
 from common import config
+from common import tracing
 from concierge import discovery
 
 WHO = "tools:smoke"
@@ -62,5 +63,15 @@ async def main(cold: bool) -> int:
     return 1 if failures else 0
 
 
+def run() -> int:
+    """Traces follow TRACING (.env): e.g. azure, so the smoke test shows up in Application Insights (Phase 8e)."""
+    tracing.setup("watch-concierge")
+    try:
+        with tracing.span("smoke test"):
+            return asyncio.run(main("--cold" in sys.argv))
+    finally:
+        tracing.finish()
+
+
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main("--cold" in sys.argv)))
+    sys.exit(run())

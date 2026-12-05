@@ -418,3 +418,22 @@ def test_an_agent_b_on_this_pc_is_never_woken(monkeypatch):
         asyncio.run(discovery.wake({}))
     assert probes == []
     discovery.reset()
+
+
+def test_the_call_to_agent_b_is_an_outgoing_http_call_in_the_trace(monkeypatch):
+    # Phase 8e: Application Insights draws CLIENT spans with peer attributes as dependencies on discovery-agent.
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.trace import SpanKind
+    from common import tracing as t
+    memory = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(memory))
+    monkeypatch.setattr(t, "tracer", provider.get_tracer("test"))
+    with fakeb.agent_b("ok"):
+        run(lambda: discovery.lookup_title("The Friend", None, None, "test"))
+    call = [s for s in memory.get_finished_spans() if s.name == "a2a discovery lookup_title"][0]
+    assert call.kind == SpanKind.CLIENT
+    assert call.attributes["peer.service"] == "discovery-agent" and call.attributes["http.request.method"] == "POST"
+    assert call.attributes["server.address"] == "agent-b.test"

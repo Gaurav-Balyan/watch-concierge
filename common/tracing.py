@@ -34,7 +34,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import (BatchSpanProcessor, SimpleSpanProcessor, SpanExporter,
                                             SpanExportResult)
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.trace import SpanKind, Status, StatusCode
 
 from common import config
 
@@ -45,9 +45,10 @@ _jaeger: "CountingExporter | None" = None
 
 
 @contextmanager
-def span(name: str, attrs: dict | None = None):
-    """Open a span as a child of whatever span is open now. None-valued attributes are skipped."""
-    with tracer.start_as_current_span(name) as s:
+def span(name: str, attrs: dict | None = None, kind: SpanKind = SpanKind.INTERNAL):
+    """Open a span as a child of whatever span is open now. None-valued attributes are skipped.
+    kind=CLIENT for a call to ANOTHER service (Phase 8e: Application Insights draws those as dependencies)."""
+    with tracer.start_as_current_span(name, kind=kind) as s:
         set_attrs(s, attrs or {})
         yield s
 

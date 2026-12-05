@@ -39,6 +39,7 @@ from a2a.helpers import get_artifact_text, get_data_parts, get_message_text, new
 from a2a.types import Message, Role, SendMessageRequest, TaskState
 from jsonschema import Draft202012Validator
 from opentelemetry import propagate
+from opentelemetry.trace import SpanKind
 
 from common import config
 from common.tracing import failed, set_attrs, span
@@ -140,6 +141,15 @@ async def fetch_service_token() -> tuple[str, float]:
 token_source = fetch_service_token
 _token: dict = {"value": None, "expires_at": 0.0}
 LOCAL_URLS = ("http://127.0.0.1", "http://localhost")
+
+
+def peer(method: str) -> dict:
+    """Phase 8e: who we call, as OpenTelemetry's standard attributes, so a trace backend (Application Insights)
+    shows the call as an HTTP dependency on discovery-agent and links it to Agent B's request."""
+    url = httpx.URL(config.DISCOVERY_AGENT_URL) if config.DISCOVERY_AGENT_URL else None
+    return {"peer.service": "discovery-agent", "http.request.method": method,
+            "server.address": url.host if url else None, "server.port": url.port if url and url.port else None,
+            "url.full": config.DISCOVERY_AGENT_URL or None}
 _last_answer: dict = {"at": None}          # monotonic time Agent B last answered (Phase 8f: wake it when idle)
 
 
@@ -157,7 +167,7 @@ async def wake(stats: dict) -> None:
     if not after or not url or url.startswith(LOCAL_URLS) or (last is not None and time.monotonic() - last < after):
         return                                       # on this PC Agent B never scales to zero
     start = time.monotonic()
-    with span("a2a wake", {"a2a.url": config.DISCOVERY_AGENT_URL}) as s:
+    with span("a2a wake", {"a2a.url": config.DISCOVERY_AGENT_URL, **peer("GET")}, kind=SpanKind.CLIENT) as s:
         try:
             await probe(config.DISCOVERY_AGENT_URL, config.DISCOVERY_WAKE_TIMEOUT)
         except httpx.HTTPError as e:
@@ -364,8 +374,8 @@ def log_call(stats: dict, started: float, operation: str, who: str, outcome: str
 # ---------------------------------------------------------------- traced helpers for the seams
 async def call(operation: str, params: dict, trace: list | None, who: str) -> Discovered:
     stats, started = {}, time.monotonic()
-    with span(f"a2a discovery {operation}", {"a2a.operation": operation, "gen_ai.agent.name": who,
-                                             "a2a.url": config.DISCOVERY_AGENT_URL}) as s:
+    with span(f"a2a discovery {operation}", {**peer("POST"), "a2a.operation": operation, "gen_ai.agent.name": who,
+                                             "a2a.url": config.DISCOVERY_AGENT_URL}, kind=SpanKind.CLIENT) as s:
         ctx = s.get_span_context()
         trace_id = f"{ctx.trace_id:032x}" if ctx.is_valid else None
         try:

@@ -142,7 +142,7 @@ DISCOVERY_TOKEN_SCOPE = os.environ.get("DISCOVERY_TOKEN_SCOPE", "")
 # first call its public /healthz (no token) and wait up to DISCOVERY_WAKE_TIMEOUT for it, then make the real call
 # with the normal deadline. Awake: ~0.3 s extra. 0 = never wake.
 DISCOVERY_WAKE_AFTER = _int("DISCOVERY_WAKE_AFTER", 240)
-DISCOVERY_WAKE_TIMEOUT = _int("DISCOVERY_WAKE_TIMEOUT", 60)
+DISCOVERY_WAKE_TIMEOUT = _int("DISCOVERY_WAKE_TIMEOUT", 90)   # 8e: a new revision of the bigger image took 46 s
 # Phase 7d: one JSON line per Agent B call (concierge/discovery.py), read by tools/latency_report.py. Empty = none.
 DISCOVERY_LOG = os.environ.get("DISCOVERY_LOG", str(BASE_DIR / "logs" / "discovery.jsonl"))
 # Seconds Agent A waits for one Agent B task, per operation (contract section 7; measured again in Phase 7).
