@@ -19,4 +19,6 @@ langgraph-checkpoint-sqlite>=3.1,<4
 # 1.2.0 released 2026-09-29); Agent B pins the same version.
 a2a-sdk[http-server]==1.2.0
 # tests: run with  python -m pytest tests  (or each file: python tests\test_<name>.py)
+# Phase 10: the WebSocket to the voice hub (Alexa commands)
+websockets>=12
 pytest>=8

@@ -59,6 +59,7 @@ class TelegramBot:
         self.threads = self._load_threads()                  # chat id -> conversation thread id
         self.offset = 0
         self.ignored: set[str] = set()
+        self.turns = asyncio.Lock()                          # Phase 10: Telegram and Alexa share one conversation
 
     # ---------------------------------------------------------------- the Bot API
     async def call(self, method: str, **params):
@@ -136,7 +137,8 @@ class TelegramBot:
         """One turn of this chat's conversation, with "typing..." shown while the agents work."""
         typing = asyncio.create_task(self._keep_typing(chat_id))
         try:
-            answer, thread = await self.turn(text, self.threads.get(str(chat_id)))
+            async with self.turns:                           # one turn at a time (Alexa and Telegram together)
+                answer, thread = await self.turn(text, self.threads.get(str(chat_id)))
             self.threads[str(chat_id)] = thread
             self._save_threads()
             return answer
@@ -147,6 +149,17 @@ class TelegramBot:
             return f"Sorry, that failed: {type(cause).__name__}: {cause}"
         finally:
             typing.cancel()
+
+    async def from_alexa(self, text: str):
+        """Phase 10: a voice command from the hub, handled as the OWNER's message (the first allowed id): shown in
+        that chat, answered there, in the same conversation (so "Netflix or Prime?" can be answered by typing)."""
+        if not self.allowed:
+            print("[voice] a command arrived, but no TELEGRAM_ALLOWED_IDS owner to answer to: ignored", flush=True)
+            return
+        owner = sorted(self.allowed)[0]
+        print(f"[voice] Alexa: {text[:100]!r}", flush=True)
+        await self.say(owner, f"🔊 Alexa: {text}")
+        await self.say(owner, await self.answer(owner, text))
 
     async def _keep_typing(self, chat_id):
         while True:                                         # Telegram shows "typing..." for ~5 s per call
@@ -189,7 +202,12 @@ async def main_async():
         if not bot.allowed:
             print("Nobody is allowed yet: send the bot a message from your phone; your id will be printed here.",
                   flush=True)
-        await run_forever(bot)
+        tasks = [run_forever(bot)]
+        if config.VOICE_HUB_CONNECTION_STRING:          # Phase 10: Alexa commands through the free Web PubSub hub
+            from concierge import voice_hub
+            tasks.append(voice_hub.listen(config.VOICE_HUB_CONNECTION_STRING, config.VOICE_HUB_NAME,
+                                          config.VOICE_HUB_USER, bot.from_alexa))
+        await asyncio.gather(*tasks)
 
 
 def main():

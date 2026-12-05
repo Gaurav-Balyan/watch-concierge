@@ -156,6 +156,11 @@ DISCOVERY_TIMEOUTS = {"lookup_title": _int("DISCOVERY_TIMEOUT_LOOKUP", 15),
 # ids that may use it, comma-separated; everyone else is IGNORED (the bot prints their id in its window, once).
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_ALLOWED_IDS = _list("TELEGRAM_ALLOWED_IDS", "")
+# Phase 10: Alexa voice commands arrive through a free Azure Web PubSub hub (concierge/voice_hub.py). The Telegram bot
+# listens when this is set; answers go to the first TELEGRAM_ALLOWED_IDS chat. Keep it out of git (an access key).
+VOICE_HUB_CONNECTION_STRING = os.environ.get("VOICE_HUB_CONNECTION_STRING", "")
+VOICE_HUB_NAME = os.environ.get("VOICE_HUB_NAME", "concierge")
+VOICE_HUB_USER = os.environ.get("VOICE_HUB_USER", "agent-a")
 TRANSCRIBE_MODEL = os.environ.get("TRANSCRIBE_MODEL", "whisper-large-v3-turbo")   # Groq speech-to-text for voice notes
 
 # --- Phase 3, Step 4: OpenTelemetry tracing (see tracing.py) ---
