@@ -12,3 +12,5 @@ evals/results/
 .login.json
 # Phase 4: checkpoints, idempotency records, catalog cache + breaker (SQLite)
 .state/
+# Phase 10: the Alexa skill config holds the hub key. Lives only in the Alexa console.
+alexa/lambda/config.py

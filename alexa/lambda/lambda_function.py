@@ -1,0 +1,98 @@
+"""
+Alexa-hosted skill "watch concierge" (Phase 10e). Alexa turns speech into PlayIntent{query}; this posts
+"play <query>" to Agent A through the free Azure Web PubSub hub (hub.py) and answers at once. The answer itself
+(what is playing, or a question back) arrives in Telegram, from Agent A at home.
+
+Files in the console's Code tab (folder lambda/): lambda_function.py, skill_logic.py, hub.py, config.py,
+requirements.txt. config.py holds the hub connection string and is NOT in git (see alexa/README.md).
+"""
+import ask_sdk_core.utils as ask_utils
+from ask_sdk_core.dispatch_components import AbstractExceptionHandler, AbstractRequestHandler
+from ask_sdk_core.skill_builder import SkillBuilder
+
+import hub
+import skill_logic
+
+try:
+    import config
+except ImportError:                              # not set up yet: the skill says so instead of crashing
+    config = None
+
+CONN = getattr(config, "HUB_CONNECTION_STRING", "") if config else ""
+ALLOWED = set(getattr(config, "ALLOWED_USER_IDS", ()) or ()) if config else set()
+
+
+def _say(handler_input, speech, end=True):
+    rb = handler_input.response_builder.speak(speech)
+    if not end:
+        rb.ask(speech)
+    return rb.set_should_end_session(end).response
+
+
+class Launch(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return ask_utils.is_request_type("LaunchRequest")(handler_input)
+
+    def handle(self, handler_input):
+        return _say(handler_input, skill_logic.WELCOME, end=False)
+
+
+class Play(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return ask_utils.is_intent_name("PlayIntent")(handler_input)
+
+    def handle(self, handler_input):
+        query = ask_utils.get_slot_value(handler_input, "query")
+        user_id = handler_input.request_envelope.context.system.user.user_id
+        speech, end = skill_logic.play(query, user_id, CONN, ALLOWED, hub)
+        return _say(handler_input, speech, end)
+
+
+class Help(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return ask_utils.is_intent_name("AMAZON.HelpIntent")(handler_input)
+
+    def handle(self, handler_input):
+        return _say(handler_input, skill_logic.HELP, end=False)
+
+
+class Fallback(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return ask_utils.is_intent_name("AMAZON.FallbackIntent")(handler_input)
+
+    def handle(self, handler_input):
+        return _say(handler_input, "Say play, and then a title. " + skill_logic.ASK, end=False)
+
+
+class Stop(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return (ask_utils.is_intent_name("AMAZON.CancelIntent")(handler_input)
+                or ask_utils.is_intent_name("AMAZON.StopIntent")(handler_input)
+                or ask_utils.is_intent_name("AMAZON.NavigateHomeIntent")(handler_input))
+
+    def handle(self, handler_input):
+        return _say(handler_input, skill_logic.BYE)
+
+
+class SessionEnded(AbstractRequestHandler):
+    def can_handle(self, handler_input):
+        return ask_utils.is_request_type("SessionEndedRequest")(handler_input)
+
+    def handle(self, handler_input):
+        return handler_input.response_builder.response
+
+
+class Errors(AbstractExceptionHandler):
+    def can_handle(self, handler_input, exception):
+        return True
+
+    def handle(self, handler_input, exception):
+        print(f"[skill] error {type(exception).__name__}: {exception}", flush=True)
+        return _say(handler_input, skill_logic.FAILED)
+
+
+sb = SkillBuilder()
+for h in (Launch(), Play(), Help(), Fallback(), Stop(), SessionEnded()):
+    sb.add_request_handler(h)
+sb.add_exception_handler(Errors())
+lambda_handler = sb.lambda_handler()

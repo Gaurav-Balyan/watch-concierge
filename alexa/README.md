@@ -1,0 +1,32 @@
+# Alexa skill "watch concierge" (Phase 10e)
+
+"Alexa, ask watch concierge to play The Friend" → the Alexa-hosted skill (free, no AWS account) posts
+`play The Friend` to the free Azure Web PubSub hub → Agent A at home (Telegram bot window, `[voice] listening`)
+plays it and writes the details to your Telegram chat.
+
+The skill stays in **Development**: never published, so only your Amazon account can use it. Cost: $0.
+
+| File (this repo) | Goes to (console, Code tab) |
+|---|---|
+| `models/interaction-model.json` | Build tab → Interaction Model → JSON Editor |
+| `lambda/lambda_function.py`, `skill_logic.py`, `hub.py`, `requirements.txt` | `lambda/` folder, same names |
+| `lambda/config.py` (made by `python -m tools.alexa_config`, git-ignored) | `lambda/config.py` |
+
+## Steps
+1. https://developer.amazon.com/alexa/console/ask, sign in with the **same Amazon account as your Echo / Alexa app**.
+2. **Create Skill**: name `Watch Concierge`, locale **English (IN)** (the language your Echo uses), experience
+   *Other* → model **Custom** → hosting **Alexa-hosted (Python)**, region *US East (N. Virginia)* → template
+   **Start from Scratch** → Create. Wait about a minute.
+3. **Build** → Interaction Model → **JSON Editor** → replace everything with `models/interaction-model.json` →
+   **Save** → **Build skill**.
+4. **Code**: replace `lambda_function.py` and `requirements.txt`; **New File** `lambda/skill_logic.py`,
+   `lambda/hub.py`, `lambda/config.py` with the repo's contents → **Save** → **Deploy**.
+5. **Test** → set *Skill testing is enabled in* **Development** → type `ask watch concierge to play The Friend 2025`.
+6. Speak to the Echo or the Alexa app: "Alexa, ask watch concierge to play The Friend 2025".
+
+## If something goes wrong
+- "Your home system isn't online": the Telegram bot isn't running, or its window doesn't say `[voice] listening`.
+- "This skill isn't set up yet": `config.py` is missing in the console, or the file was not deployed.
+- Logs: Code tab → **CloudWatch Logs** (lines start with `[skill]`).
+- Key leaked or rotated: `az webpubsub key regenerate -n wps-streamwise-b2327a -g rg-streamwise --key-type primary`,
+  then run `.\azure\setup-voice-hub.ps1` and `python -m tools.alexa_config` again and re-paste `config.py`.
