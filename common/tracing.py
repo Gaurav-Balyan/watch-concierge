@@ -180,9 +180,28 @@ def setup(service_name: str = "watch-concierge", extra_exporter: SpanExporter | 
         _jaeger = CountingExporter(OTLPSpanExporter(endpoint=config.OTLP_ENDPOINT.rstrip("/") + "/v1/traces",
                                                     timeout=3))
         _provider.add_span_processor(BatchSpanProcessor(_jaeger))
+    if "azure" in modes:                            # Phase 8e: Application Insights, from home (outbound only)
+        exporter = azure_exporter()
+        if exporter is not None:
+            _provider.add_span_processor(BatchSpanProcessor(exporter))
     if extra_exporter is not None:
         _provider.add_span_processor(SimpleSpanProcessor(extra_exporter))
     trace.set_tracer_provider(_provider)
+
+
+def azure_exporter():
+    """Azure Monitor Application Insights (APPLICATIONINSIGHTS_CONNECTION_STRING), or None with a warning on stderr
+    (never stdout: an MCP server's stdout is its protocol channel). The exporter's usage reports are switched off."""
+    import os
+    import sys
+    conn = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING", "").strip()
+    if not conn:
+        print("tracing: TRACING=azure but APPLICATIONINSIGHTS_CONNECTION_STRING is not set: no spans to Azure",
+              file=sys.stderr, flush=True)
+        return None
+    os.environ.setdefault("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL", "true")
+    from azure.monitor.opentelemetry.exporter import AzureMonitorTraceExporter
+    return AzureMonitorTraceExporter(connection_string=conn)
 
 
 def finish():

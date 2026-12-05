@@ -160,7 +160,8 @@ TRANSCRIBE_MODEL = os.environ.get("TRANSCRIBE_MODEL", "whisper-large-v3-turbo") 
 
 # --- Phase 3, Step 4: OpenTelemetry tracing (see tracing.py) ---
 # TRACING: empty = off (default). "print" = span tree printed after each run. "jaeger" = send to Jaeger.
-# "print,jaeger" = both.
+# "print,jaeger" = both. "azure" (Phase 8e) = send to Azure Monitor Application Insights
+# (APPLICATIONINSIGHTS_CONNECTION_STRING), e.g. "azure" or "jaeger,azure".
 TRACING = _list("TRACING", "")
 # Where Jaeger (or any OpenTelemetry collector) listens for OTLP over HTTP.
 OTLP_ENDPOINT = os.environ.get("OTLP_ENDPOINT", "http://localhost:4318")

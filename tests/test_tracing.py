@@ -169,3 +169,23 @@ if __name__ == "__main__":
             failed += 1
     print(f"\n{passed} passed, {failed} failed, {skipped} skipped")
     sys.exit(1 if failed else 0)
+
+# ---------------------------------------------------------------- Phase 8e: Application Insights
+def test_azure_exporter_needs_a_connection_string_and_warns_on_stderr(monkeypatch, capsys):
+    from common import tracing as t
+    monkeypatch.delenv("APPLICATIONINSIGHTS_CONNECTION_STRING", raising=False)
+    assert t.azure_exporter() is None
+    out = capsys.readouterr()
+    assert "APPLICATIONINSIGHTS_CONNECTION_STRING is not set" in out.err and out.out == ""   # stdout: MCP channel
+
+
+def test_azure_exporter_is_built_with_usage_reports_off(monkeypatch):
+    import os
+    import pytest
+    pytest.importorskip("azure.monitor.opentelemetry.exporter")
+    from common import tracing as t
+    monkeypatch.setenv("APPLICATIONINSIGHTS_CONNECTION_STRING", "InstrumentationKey=00000000-0000-0000-0000-000000000000;"
+                       "IngestionEndpoint=https://ingestion.example.invalid/")
+    monkeypatch.delenv("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL", raising=False)
+    assert type(t.azure_exporter()).__name__ == "AzureMonitorTraceExporter"
+    assert os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] == "true"

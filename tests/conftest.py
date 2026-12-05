@@ -22,6 +22,11 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_agent_b: a system test against the REAL Agent B process (no fake)")
     from common import config as app_config
     app_config.DISCOVERY_LOG = ""       # Phase 7d: tests never write to logs/discovery.jsonl (one test sets a temp file)
+    # Phase 8e: test spans never go to Jaeger or Application Insights, here or in the servers the tests start
+    # (they inherit this environment), whatever .env says.
+    app_config.TRACING = []
+    import os
+    os.environ.update({"TRACING": "", "APPLICATIONINSIGHTS_CONNECTION_STRING": ""})
 
 
 @pytest.fixture(autouse=True)
