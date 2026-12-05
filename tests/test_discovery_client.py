@@ -437,3 +437,22 @@ def test_the_call_to_agent_b_is_an_outgoing_http_call_in_the_trace(monkeypatch):
     assert call.kind == SpanKind.CLIENT
     assert call.attributes["peer.service"] == "discovery-agent" and call.attributes["http.request.method"] == "POST"
     assert call.attributes["server.address"] == "agent-b.test"
+
+
+def test_a_pre_warm_and_the_call_share_one_wake(monkeypatch):
+    """Phase 10: Alexa opening the skill starts the wake; the lookup a few seconds later waits for THAT wake."""
+    probes = []
+
+    async def slow(url, timeout):
+        probes.append(url)
+        await asyncio.sleep(0.2)
+    monkeypatch.setattr(discovery, "probe", slow)
+    monkeypatch.setattr(config, "DISCOVERY_LOG", "")
+    with fakeb.agent_b("ok"):
+        async def both():
+            assert discovery.start_wake() is not None              # the skill opened
+            await asyncio.sleep(0.05)
+            return await discovery.lookup_title("The Friend", None, None, "test")   # the title, a moment later
+        run(lambda: both())
+    assert len(probes) == 1
+    discovery.reset()

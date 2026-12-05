@@ -160,20 +160,53 @@ async def probe(url: str, timeout: float) -> None:
         await h.get(f"{url}/healthz", timeout=timeout)
 
 
+def _needs_wake() -> bool:
+    last, after, url = _last_answer["at"], config.DISCOVERY_WAKE_AFTER, config.DISCOVERY_AGENT_URL
+    if not after or not url or url.startswith(LOCAL_URLS):
+        return False                                 # on this PC Agent B never scales to zero
+    return last is None or time.monotonic() - last >= after
+
+
+_waking: dict = {"task": None}                       # Phase 10: ONE wake at a time, shared by a pre-warm and a call
+
+
+async def _probe_once() -> str | None:
+    """None if Agent B answered (it is awake now), else the error's name."""
+    try:
+        await probe(config.DISCOVERY_AGENT_URL, config.DISCOVERY_WAKE_TIMEOUT)
+    except httpx.HTTPError as e:
+        return type(e).__name__
+    _last_answer["at"] = time.monotonic()
+    return None
+
+
+def start_wake():
+    """Phase 10: begin waking a quiet Agent B NOW, without waiting (e.g. as soon as Alexa opens the skill), so the
+    real call finds it up. Returns the shared task, or None if no wake is needed."""
+    if not _needs_wake():
+        return None
+    task = _waking["task"]
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        task = _waking["task"] = asyncio.ensure_future(_probe_once())
+    return task
+
+
 async def wake(stats: dict) -> None:
     """Phase 8f: if Agent B has been quiet longer than DISCOVERY_WAKE_AFTER, it has probably scaled to zero in
-    Azure: let it start (up to DISCOVERY_WAKE_TIMEOUT) BEFORE the call that has a deadline."""
-    last, after, url = _last_answer["at"], config.DISCOVERY_WAKE_AFTER, config.DISCOVERY_AGENT_URL
-    if not after or not url or url.startswith(LOCAL_URLS) or (last is not None and time.monotonic() - last < after):
-        return                                       # on this PC Agent B never scales to zero
+    Azure: let it start (up to DISCOVERY_WAKE_TIMEOUT) BEFORE the call that has a deadline. If a pre-warm already
+    started that wake, wait for the same one."""
+    task = start_wake()
+    if task is None:
+        return
     start = time.monotonic()
     with span("a2a wake", {"a2a.url": config.DISCOVERY_AGENT_URL, **peer("GET")}, kind=SpanKind.CLIENT) as s:
-        try:
-            await probe(config.DISCOVERY_AGENT_URL, config.DISCOVERY_WAKE_TIMEOUT)
-        except httpx.HTTPError as e:
-            set_attrs(s, {"a2a.wake_error": type(e).__name__})
+        error = await asyncio.shield(task)
+        if error:
+            set_attrs(s, {"a2a.wake_error": error})
         stats["wake_ms"] = round((time.monotonic() - start) * 1000)
         set_attrs(s, {"a2a.wake_ms": stats["wake_ms"]})
+
+
 _cards: dict = {}
 
 
@@ -181,6 +214,7 @@ def reset():
     """Forget the cached token and Agent Card (tests; or after Agent B was redeployed)."""
     _token.update(value=None, expires_at=0.0)
     _last_answer["at"] = None
+    _waking["task"] = None
     _cards.clear()
     _token_endpoints.clear()
 

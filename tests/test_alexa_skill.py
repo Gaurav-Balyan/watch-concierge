@@ -58,3 +58,19 @@ def test_long_query_trimmed_and_speech_escaped():
     speech, _ = skill_logic.play("Tom & Jerry " + "a" * 300, "u", CONN, set(), hub)
     assert len(hub.sent[0]) <= len("play ") + skill_logic.MAX_QUERY
     assert "Tom &amp; Jerry" in speech and "&amp;" in speech
+
+
+def test_launch_warm_sends_the_warm_text_and_never_raises():
+    hub = FakeHub()
+    assert skill_logic.warm(CONN, hub) is True and hub.sent == [skill_logic.WARM]
+    assert skill_logic.warm("", FakeHub()) is False
+
+    class Broken(FakeHub):
+        def send(self, conn, text):
+            raise TimeoutError("slow")
+    assert skill_logic.warm(CONN, Broken()) is False
+
+
+def test_the_warm_text_matches_agent_a():
+    from concierge import prewarm
+    assert skill_logic.WARM == prewarm.WARM

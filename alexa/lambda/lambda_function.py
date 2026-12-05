@@ -1,5 +1,5 @@
 """
-Alexa-hosted skill "watch concierge" (Phase 10e). Alexa turns speech into PlayIntent{query}; this posts
+Alexa-hosted skill "home cinema" (Phase 10e). Alexa turns speech into PlayIntent{query}; this posts
 "play <query>" to Agent A through the free Azure Web PubSub hub (hub.py) and answers at once. The answer itself
 (what is playing, or a question back) arrives in Telegram, from Agent A at home.
 
@@ -34,6 +34,7 @@ class Launch(AbstractRequestHandler):
         return ask_utils.is_request_type("LaunchRequest")(handler_input)
 
     def handle(self, handler_input):
+        skill_logic.warm(CONN, hub)              # the TV and Agent B start waking while you say the title
         return _say(handler_input, skill_logic.WELCOME, end=False)
 
 

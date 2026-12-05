@@ -25,6 +25,7 @@ import re
 from concierge import discovery
 from concierge.chaos import crash as crash_point
 from concierge import engine
+from concierge import prewarm
 from concierge import recorder
 
 SERVICE_NAMES = {"netflix": "Netflix", "prime": "Prime Video", "youtube": "YouTube"}
@@ -136,6 +137,7 @@ async def play_title(params: dict, trace: list | None) -> str | None:
     if not title:
         return None
     who = "workflow:play"
+    prewarm.tv_wake()                               # Phase 10: the TV boots WHILE Agent B looks the title up
     try:
         matches = await discovery.lookup_title(title, year, trace, who)           # a year ONLY if typed
     except (discovery.DiscoveryUnavailable, discovery.DiscoveryFailed):

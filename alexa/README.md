@@ -1,6 +1,6 @@
-# Alexa skill "watch concierge" (Phase 10e)
+# Alexa skill "home cinema" (Phase 10e)
 
-"Alexa, ask watch concierge to play The Friend" → the Alexa-hosted skill (free, no AWS account) posts
+"Alexa, ask home cinema to play The Friend" → the Alexa-hosted skill (free, no AWS account) posts
 `play The Friend` to the free Azure Web PubSub hub → Agent A at home (Telegram bot window, `[voice] listening`)
 plays it and writes the details to your Telegram chat.
 
@@ -14,15 +14,15 @@ The skill stays in **Development**: never published, so only your Amazon account
 
 ## Steps
 1. https://developer.amazon.com/alexa/console/ask, sign in with the **same Amazon account as your Echo / Alexa app**.
-2. **Create Skill**: name `Watch Concierge`, locale **English (IN)** (the language your Echo uses), experience
+2. **Create Skill**: name `Home Cinema`, locale **English (IN)** (the language your Echo uses), experience
    *Other* → model **Custom** → hosting **Alexa-hosted (Python)**, region *US East (N. Virginia)* → template
    **Start from Scratch** → Create. Wait about a minute.
 3. **Build** → Interaction Model → **JSON Editor** → replace everything with `models/interaction-model.json` →
    **Save** → **Build skill**.
 4. **Code**: replace `lambda_function.py` and `requirements.txt`; **New File** `lambda/skill_logic.py`,
    `lambda/hub.py`, `lambda/config.py` with the repo's contents → **Save** → **Deploy**.
-5. **Test** → set *Skill testing is enabled in* **Development** → type `ask watch concierge to play The Friend 2025`.
-6. Speak to the Echo or the Alexa app: "Alexa, ask watch concierge to play The Friend 2025".
+5. **Test** → set *Skill testing is enabled in* **Development** → type `ask home cinema to play The Friend 2025`.
+6. Speak to the Echo or the Alexa app: "Alexa, ask home cinema to play The Friend 2025".
 
 ## If something goes wrong
 - "Your home system isn't online": the Telegram bot isn't running, or its window doesn't say `[voice] listening`.

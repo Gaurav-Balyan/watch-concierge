@@ -299,6 +299,13 @@ def test_a_tv_that_is_already_on_skips_the_wake_waits():
     assert not isinstance(result, Exception) and took < 1.5, took     # was ~8 s of fixed sleeps
 
 
+def test_a_tv_on_its_screen_saver_is_on_no_wake_waits():
+    # Seen live 2026-12-05: "Power state: Screen Saver" never turned "Active", so every play waited 20 s + 5 s.
+    with fake_tv(power_states=("Screen Saver",) * 50, post_wake=5):
+        result, took = timed(tv.connect_with_wake())
+    assert not isinstance(result, Exception) and took < 1.5, took
+
+
 def test_a_waking_tv_waits_for_the_screen_then_settles():
     standby = ("Active Standby",) * 6                  # 1 at connect + 5 polls of 0.5 s = ~2.5 s of checking
     with fake_tv(power_states=standby + ("Active",), post_wake=0.5):

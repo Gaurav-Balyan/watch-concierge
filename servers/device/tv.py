@@ -136,6 +136,11 @@ async def pause(name: str, seconds: float, ready=None):
           f", app in front after {seen:.1f}s" if seen is not None else ", app NOT seen in front"))
 
 
+# Phase 10 (measured 2026-12-05): a TV on its SCREEN SAVER reports "Screen Saver", never "Active", until a key or an
+# app launch; waiting for "Active" there cost the full 20 s check plus the 5 s settle on every play.
+ON_STATES = ("Active", "Screen Saver")
+
+
 async def connect_with_wake() -> WebOsClient:
     """Always wake first, then connect.
 
@@ -154,7 +159,9 @@ async def connect_with_wake() -> WebOsClient:
     except Exception:  # noqa: BLE001   unknown: treat it as waking (the safe, slower path)
         state = "unknown"
     print("Connected. Power state:", state)
-    if state != "Active":                       # it was waking: wait for the screen, then settle
+    if state in ON_STATES:                      # already on: a screen saver goes away when the app launches
+        pass
+    else:                                       # it was waking: wait for the screen, then settle
         async def screen_on():
             return power_state(await c.get_power_state()) == "Active"
         await wait_until("screen on", screen_on, timeout=20)

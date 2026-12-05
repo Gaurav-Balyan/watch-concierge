@@ -163,3 +163,24 @@ def test_connected_is_true_only_for_200(monkeypatch):
             return a
         monkeypatch.setattr(hub.urllib.request, "urlopen", fake_urlopen)
         assert hub.connected(CONN) is expected
+
+
+def test_the_skill_opening_warms_up_without_a_telegram_message(monkeypatch):
+    from concierge import prewarm
+    called = []
+    monkeypatch.setattr(prewarm, "warm", lambda: called.append(1) or {"tv": True, "agent_b": True})
+    fake = FakeTelegram()
+    bot = make_bot(fake)
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        asyncio.run(bot.from_alexa(prewarm.WARM))
+    assert called == [1] and fake.sent() == [] and "warming up" in out.getvalue()
+
+
+def test_tv_wake_is_never_sent_in_dry_run(monkeypatch):
+    from common import config
+    from concierge import prewarm
+    monkeypatch.setattr(config, "DEVICE_DRY_RUN", True)
+    assert prewarm.tv_wake() is False
+    monkeypatch.setattr(config, "DEVICE_DRY_RUN", False)
+    monkeypatch.delenv("TV_MAC", raising=False)
+    assert prewarm.tv_wake() is False

@@ -31,6 +31,7 @@ from common import config
 from common import login
 from common import tracing
 from concierge import engine
+from concierge import prewarm
 from concierge import graph
 
 API = "https://api.telegram.org"
@@ -155,6 +156,9 @@ class TelegramBot:
         that chat, answered there, in the same conversation (so "Netflix or Prime?" can be answered by typing)."""
         if not self.allowed:
             print("[voice] a command arrived, but no TELEGRAM_ALLOWED_IDS owner to answer to: ignored", flush=True)
+            return
+        if text.strip() == prewarm.WARM:                # the skill just opened: get the TV and Agent B going
+            print(f"[voice] Alexa skill opened: warming up {prewarm.warm()}", flush=True)
             return
         owner = sorted(self.allowed)[0]
         print(f"[voice] Alexa: {text[:100]!r}", flush=True)

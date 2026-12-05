@@ -3,12 +3,14 @@ What the Alexa skill says and does (Phase 10e). Standard library only and free o
 the PC (tests/test_alexa_skill.py); lambda_function.py only wires these functions to Alexa's request types.
 
     play(query, user_id, conn, allowed, hub) -> (speech, end_session)
+    warm(conn, hub)  -> on launch, ask Agent A to start waking the TV and Agent B while the title is being said
 """
 from xml.sax.saxutils import escape
 
-MAX_QUERY = 150          # Agent A refuses commands over 200 characters; "play " + this stays well under
+MAX_QUERY = 150
+WARM = "__warm__"       # Agent A: concierge/prewarm.py WARM          # Agent A refuses commands over 200 characters; "play " + this stays well under
 
-WELCOME = "Concierge here. What should I play? For example, say: play The Friend."
+WELCOME = "Home cinema here. What should I play?"
 HELP = ("Tell me what to watch, for example: play The Friend, or: play Panchayat on Prime. "
         "I send it to your home system, and the details arrive in Telegram.")
 ASK = "What should I play?"
@@ -40,3 +42,14 @@ def play(query, user_id, conn, allowed, hub):
         print(f"[skill] hub send answered HTTP {status}", flush=True)
         return FAILED, True
     return f"Okay, sending {escape(query)} to the TV. The details are in Telegram.", True
+
+
+def warm(conn, hub) -> bool:
+    """Best effort and quiet: the welcome is spoken whatever happens here."""
+    if not conn:
+        return False
+    try:
+        return hub.send(conn, WARM) in (200, 202)
+    except Exception as e:                       # noqa: BLE001
+        print(f"[skill] warm failed {type(e).__name__}: {e}", flush=True)
+        return False
