@@ -3,14 +3,42 @@
     "languageModel": {
       "invocationName": "home cinema",
       "intents": [
-        {"name": "AMAZON.CancelIntent", "samples": []},
-        {"name": "AMAZON.HelpIntent", "samples": []},
-        {"name": "AMAZON.StopIntent", "samples": []},
-        {"name": "AMAZON.NavigateHomeIntent", "samples": []},
-        {"name": "AMAZON.FallbackIntent", "samples": []},
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
         {
           "name": "PlayIntent",
-          "slots": [{"name": "query", "type": "AMAZON.SearchQuery"}],
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
           "samples": [
             "play {query}",
             "watch {query}",
@@ -20,9 +48,70 @@
             "can you play {query}",
             "please play {query}"
           ]
+        },
+        {
+          "name": "AnswerIntent",
+          "slots": [
+            {
+              "name": "service",
+              "type": "SERVICE"
+            },
+            {
+              "name": "number",
+              "type": "AMAZON.NUMBER"
+            },
+            {
+              "name": "ordinal",
+              "type": "AMAZON.Ordinal"
+            }
+          ],
+          "samples": [
+            "{service}",
+            "on {service}",
+            "the {service} one",
+            "play it on {service}",
+            "{service} please",
+            "number {number}",
+            "option {number}",
+            "choose {number}",
+            "pick {number}",
+            "the {ordinal} one",
+            "{ordinal} one",
+            "the {ordinal}"
+          ]
         }
       ],
-      "types": []
+      "types": [
+        {
+          "name": "SERVICE",
+          "values": [
+            {
+              "name": {
+                "value": "netflix"
+              }
+            },
+            {
+              "name": {
+                "value": "prime",
+                "synonyms": [
+                  "prime video",
+                  "amazon prime",
+                  "amazon",
+                  "amazon prime video"
+                ]
+              }
+            },
+            {
+              "name": {
+                "value": "youtube",
+                "synonyms": [
+                  "you tube"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   }
 }

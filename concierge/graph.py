@@ -436,6 +436,13 @@ def turn_kind(line: str, question: dict) -> str:
     if route.kind != "PLAY":
         return "new"
     labels = " ".join(o["label"] for o in question.get("options", [])).casefold()
+    # Phase 10: "play drishyam on netflix" again, while the question offers only Prime: a service NO option has
+    # is not a pick, it is the request again. Run it fresh (it re-explains), instead of "Sorry, which one?".
+    said = {workflows._SERVICE_WORDS[w] for w in re.findall(r"\w+", strip_change(line).casefold())
+            if w in workflows._SERVICE_WORDS}
+    offered = {s for s, name in workflows.SERVICE_NAMES.items() if name.casefold() in labels}
+    if said and not said & offered:
+        return "new"
     words = re.findall(r"\w+", str(route.params.get("title", "")).casefold())
     named = [w for w in words if w not in _FILLER and w not in labels]
     return "new" if named else "answer"

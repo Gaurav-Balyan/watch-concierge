@@ -74,3 +74,34 @@ def test_launch_warm_sends_the_warm_text_and_never_raises():
 def test_the_warm_text_matches_agent_a():
     from concierge import prewarm
     assert skill_logic.WARM == prewarm.WARM
+
+
+def test_voice_answers_become_what_agent_a_understands():
+    from concierge.workflows import pick_option
+    t = skill_logic.answer_text
+    assert t(yes=True) == "yes" and t(no=True) == "cancel"
+    assert t(service="amazon prime") == "amazon prime" and t(number="2") == "second" and t(ordinal="2nd") == "second"
+    assert t() == ""
+    options = [{"label": "X (2021) on Netflix", "service": "netflix", "title": "X (2021)", "content_id": "1"},
+               {"label": "X (2025) on Prime Video", "service": "prime", "title": "X (2025)", "content_id": "2"}]
+    assert pick_option(t(number="2"), options) is options[1]
+    assert pick_option(t(service="amazon prime"), options) is options[1]
+    assert pick_option(t(no=True), options) == "cancel"
+    assert pick_option(t(yes=True), options[:1]) is options[0]
+
+
+def test_a_voice_answer_is_sent_as_it_is():
+    hub = FakeHub()
+    speech, end = skill_logic.reply("yes", "u", CONN, set(), hub)
+    assert hub.sent == ["yes"] and "yes" in speech and end
+    assert skill_logic.reply("", "u", CONN, set(), FakeHub()) == (skill_logic.REPLY_HELP, False)
+    assert skill_logic.reply("yes", "u", CONN, set(), FakeHub(online=False))[0] == skill_logic.OFFLINE
+
+
+def test_the_interaction_model_has_the_answer_intents():
+    import json
+    model = json.loads((Path(__file__).resolve().parent.parent / "alexa" / "models" / "interaction-model.json")
+                       .read_text(encoding="utf-8"))["interactionModel"]["languageModel"]
+    names = {i["name"] for i in model["intents"]}
+    assert {"PlayIntent", "AnswerIntent", "AMAZON.YesIntent", "AMAZON.NoIntent"} <= names
+    assert model["invocationName"] == "home cinema"

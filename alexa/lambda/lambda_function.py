@@ -49,6 +49,24 @@ class Play(AbstractRequestHandler):
         return _say(handler_input, speech, end)
 
 
+class Reply(AbstractRequestHandler):
+    """Answers to Agent A's open question: "yes", "no", "on Prime", "number two", "the second one"."""
+    def can_handle(self, handler_input):
+        return (ask_utils.is_intent_name("AMAZON.YesIntent")(handler_input)
+                or ask_utils.is_intent_name("AMAZON.NoIntent")(handler_input)
+                or ask_utils.is_intent_name("AnswerIntent")(handler_input))
+
+    def handle(self, handler_input):
+        slot = lambda name: (ask_utils.get_slot_value(handler_input, name)
+                             if ask_utils.is_intent_name("AnswerIntent")(handler_input) else None)
+        text = skill_logic.answer_text(yes=ask_utils.is_intent_name("AMAZON.YesIntent")(handler_input),
+                                       no=ask_utils.is_intent_name("AMAZON.NoIntent")(handler_input),
+                                       service=slot("service"), number=slot("number"), ordinal=slot("ordinal"))
+        user_id = handler_input.request_envelope.context.system.user.user_id
+        speech, end = skill_logic.reply(text, user_id, CONN, ALLOWED, hub)
+        return _say(handler_input, speech, end)
+
+
 class Help(AbstractRequestHandler):
     def can_handle(self, handler_input):
         return ask_utils.is_intent_name("AMAZON.HelpIntent")(handler_input)
@@ -93,7 +111,7 @@ class Errors(AbstractExceptionHandler):
 
 
 sb = SkillBuilder()
-for h in (Launch(), Play(), Help(), Fallback(), Stop(), SessionEnded()):
+for h in (Launch(), Play(), Reply(), Help(), Fallback(), Stop(), SessionEnded()):
     sb.add_request_handler(h)
 sb.add_exception_handler(Errors())
 lambda_handler = sb.lambda_handler()

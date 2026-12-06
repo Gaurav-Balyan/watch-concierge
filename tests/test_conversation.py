@@ -174,6 +174,14 @@ def test_turn_kind_answer_or_new():
     assert graph.strip_change("no, actually play lupin instead") == "play lupin"
 
 
+def test_the_same_request_naming_a_service_no_option_has_is_new():
+    # Seen live 2026-12-06 (Alexa): "play drishyam on Netflix" twice; the question offered only Prime.
+    q = {"options": [{"label": "Drishyam (2015) on Prime Video"}]}
+    assert graph.turn_kind("play drishyam on Netflix", q) == "new"
+    assert graph.turn_kind("play drishyam on prime", q) == "answer"
+    assert graph.turn_kind("yes", q) == "answer"
+
+
 @contextlib.contextmanager
 def chat_world():
     """Fake servers, no model, and a temporary .state/ (checkpoints on disk, as in --chat)."""

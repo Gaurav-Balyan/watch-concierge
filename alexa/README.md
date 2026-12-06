@@ -24,6 +24,11 @@ The skill stays in **Development**: never published, so only your Amazon account
 5. **Test** → set *Skill testing is enabled in* **Development** → type `ask home cinema to play The Friend 2025`.
 6. Speak to the Echo or the Alexa app: "Alexa, ask home cinema to play The Friend 2025".
 
+## Answering the concierge's questions by voice
+When a play needs a choice ("Drishyam is on Prime Video, shall I play it there?", "Netflix or Prime?"), the question
+arrives in Telegram. Answer there, or by voice:
+"Alexa, tell home cinema **yes**" / "**no**" / "**Prime**" / "**number two**" / "**the second one**".
+
 ## If something goes wrong
 - "Your home system isn't online": the Telegram bot isn't running, or its window doesn't say `[voice] listening`.
 - "This skill isn't set up yet": `config.py` is missing in the console, or the file was not deployed.
