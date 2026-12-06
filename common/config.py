@@ -90,8 +90,8 @@ def _profiles(name: str, default: str) -> dict[str, int]:
 
 
 # Position of each person's profile on each app's picker (logged-in username -> position).
-NETFLIX_PROFILES = _profiles("NETFLIX_PROFILES", "gaurav:3,mishika:4")
-PRIME_PROFILES = _profiles("PRIME_PROFILES", "gaurav:1,mishika:3")
+NETFLIX_PROFILES = _profiles("NETFLIX_PROFILES", "gaurav:3,mishika:4,shubhakshi:2")
+PRIME_PROFILES = _profiles("PRIME_PROFILES", "gaurav:1,mishika:3,shubhakshi:4")
 # How each app's picker is laid out. Verified on this TV (2026-10-20): BOTH Netflix and Prime stack
 # profiles in a COLUMN (UP/DOWN move between them). On Netflix, LEFT/RIGHT reach the edit pencil,
 # so never press them on a picker.

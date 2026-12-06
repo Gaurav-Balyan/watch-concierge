@@ -67,13 +67,13 @@ def test_pickers_never_get_left_or_right():
     # Verified live: both pickers stack profiles; on Netflix LEFT/RIGHT reach the edit pencil.
     for layout in (config.NETFLIX_PICKER_LAYOUT, config.PRIME_PICKER_LAYOUT):
         assert layout == "column"
-        for position in (1, 3, 4):
+        for position in (1, 2, 3, 4):
             assert not {"LEFT", "RIGHT"} & set(tv.profile_keys(position, layout))
 
 
 def test_household_positions():
-    assert config.NETFLIX_PROFILES == {"gaurav": 3, "mishika": 4}
-    assert config.PRIME_PROFILES == {"gaurav": 1, "mishika": 3}
+    assert config.NETFLIX_PROFILES == {"gaurav": 3, "mishika": 4, "shubhakshi": 2}
+    assert config.PRIME_PROFILES == {"gaurav": 1, "mishika": 3, "shubhakshi": 4}
 
 
 def test_netflix_restarts_and_picks_mishika_even_if_netflix_is_open():

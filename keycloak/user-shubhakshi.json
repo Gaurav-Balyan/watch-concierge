@@ -1,0 +1,21 @@
+{
+  "ifResourceExists": "SKIP",
+  "users": [
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "username": "shubhakshi",
+      "enabled": true,
+      "email": "shubhakshi@household.test",
+      "emailVerified": true,
+      "firstName": "Shubhakshi",
+      "lastName": "Test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "shubhakshi-dev-pass",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

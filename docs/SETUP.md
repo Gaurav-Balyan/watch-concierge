@@ -74,7 +74,7 @@ python -m tools.cli pair
 Accept the prompt on the TV. The key is saved in `.webos_key`.
 
 ### 1.5 Create the two containers (once)
-**Keycloak.** It imports `keycloak\household-realm.json`: users `gaurav` and `mishika`, passwords `<name>-dev-pass`.
+**Keycloak.** It imports `keycloak\household-realm.json`: users `gaurav`, `mishika` and `shubhakshi`, passwords `<name>-dev-pass`.
 ```powershell
 docker run -d --name keycloak -p 8080:8080 `
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin `
@@ -105,7 +105,7 @@ Check: open http://localhost:16686 (the Jaeger page loads). Traces are kept in m
 ```powershell
 python -m common.login
 ```
-A browser opens. Sign in as `gaurav` / `gaurav-dev-pass` or `mishika` / `mishika-dev-pass`. You stay logged in until
+A browser opens. Sign in as `gaurav` / `gaurav-dev-pass`, `mishika` / `mishika-dev-pass` or `shubhakshi` / `shubhakshi-dev-pass`. You stay logged in until
 you go a day without using the agent, or for 7 days at most.
 
 ---

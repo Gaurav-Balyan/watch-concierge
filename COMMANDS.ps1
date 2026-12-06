@@ -22,7 +22,7 @@ python -m common.login --status            # who is logged in, and for how long
 # -----------------------------------------------------------------------------------------------------
 # 2. LOG IN / SWITCH PERSON (the TV profile and taste follow the logged-in person)
 # -----------------------------------------------------------------------------------------------------
-python -m common.login                     # browser opens: gaurav / gaurav-dev-pass  or  mishika / mishika-dev-pass
+python -m common.login                     # browser opens: gaurav / gaurav-dev-pass,  mishika / mishika-dev-pass  or  shubhakshi / shubhakshi-dev-pass
 python -m common.login --logout            # then python -m common.login again as the other person
 
 
