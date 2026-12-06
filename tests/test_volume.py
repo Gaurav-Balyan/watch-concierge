@@ -86,3 +86,28 @@ def test_a_volume_command_keeps_the_open_question(monkeypatch):
     monkeypatch.setattr(graph, "run_durable", must_not_run)
     monkeypatch.setattr(graph.workflows, "volume", fake_volume)
     assert asyncio.run(graph.chat_turn("louder", "thread-1")) == ("volume up", "thread-1")
+
+
+# ---------------------------------------------------------------- pause / resume
+MEDIA = [("pause", "pause"), ("pause the movie", "pause"), ("can you pause it please", "pause"), ("hold on", "pause"),
+         ("resume", "play"), ("continue", "play"), ("unpause", "play"), ("play", "play"), ("keep playing", "play"),
+         ("continue watching", "play")]
+
+
+@pytest.mark.parametrize("line,action", MEDIA)
+def test_pause_and_resume_route_to_media(line, action):
+    r = router.by_rules(line)
+    assert r is not None and r.kind == "MEDIA" and r.params == {"action": action}, (line, r)
+
+
+def test_play_with_a_title_or_play_it_is_not_resume():
+    assert router.by_rules("play the friend").kind == "PLAY"
+    r = router.by_rules("play it")
+    assert r is None or r.kind != "MEDIA"            # "play it" answers an open question ("yes, that one")
+    assert "MEDIA" not in router.ROUTES
+
+
+def test_media_sentences():
+    assert workflows.media_answer({"status": "sent", "action": "pause"}) == "Paused."
+    assert workflows.media_answer({"status": "sent", "action": "play"}) == "Resumed."
+    assert "simulation" in workflows.media_answer({"status": "dry_run", "action": "pause"})

@@ -82,8 +82,8 @@ class ScriptedModel:
         # requests that are not about a title
         if "tv on" in request:
             return call("tv_status", {}) if n == 0 else say("Yes, the TV is on (power state Active) and showing Netflix.")
-        if "pause" in request:
-            return say("Sorry, I can't pause the TV. I can only open titles and check whether the TV is on.")
+        if "hdmi" in request:
+            return say("Sorry, I can't switch inputs. I can open titles, change the volume, pause and check whether the TV is on.")
         if "something good" in request:
             if "play_anyway" in f:
                 return call("play_title", {"service": "netflix", "content_id": fx.THE_FRIEND_NETFLIX, "title": "The Friend"}) \

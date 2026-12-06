@@ -54,14 +54,14 @@ def tools(trace):
 # ----------------------------------------------------------------- shape
 def test_the_graph_has_the_designed_shape():
     g = graph.GRAPH.get_graph()
-    assert set(g.nodes) == {"__start__", "route", "play", "song", "status", "volume", "taste", "suggest", "fallback",
+    assert set(g.nodes) == {"__start__", "route", "play", "song", "status", "volume", "media", "taste", "suggest", "fallback",
                             "ask", "choose", "remember", "__end__"}, set(g.nodes)
     edges = {(e.source, e.target) for e in g.edges}
     assert edges == {("__start__", "route"),
-                     *(("route", n) for n in ("play", "song", "status", "volume", "taste", "suggest", "fallback")),
+                     *(("route", n) for n in ("play", "song", "status", "volume", "media", "taste", "suggest", "fallback")),
                      ("play", "fallback"), ("play", "remember"), ("song", "fallback"), ("song", "remember"),
                      ("play", "ask"), ("ask", "choose"), ("choose", "ask"), ("choose", "remember"),   # idea 1
-                     ("status", "remember"), ("volume", "remember"), ("taste", "suggest"), ("taste", "remember"),
+                     ("status", "remember"), ("volume", "remember"), ("media", "remember"), ("taste", "suggest"), ("taste", "remember"),
                      ("suggest", "remember"), ("fallback", "remember"),
                      ("remember", "__end__")}, edges                     # idea 1c: every turn ends in remember
 
@@ -90,9 +90,9 @@ def test_play_one_match_plays_it_by_code():
 
 # ----------------------------------------------------------------- the conditional edges
 def test_unclear_request_goes_to_the_team():
-    fake = RecordingGroq([reply(text="Sorry, I can't pause the TV.")])
-    answer, trace = run("pause the tv", model=lambda: fake)
-    assert trace[0]["args"]["route"] == "FALLBACK" and answer == "Sorry, I can't pause the TV."
+    fake = RecordingGroq([reply(text="Sorry, I can't switch inputs.")])
+    answer, trace = run("switch to hdmi 2", model=lambda: fake)
+    assert trace[0]["args"]["route"] == "FALLBACK" and answer == "Sorry, I can't switch inputs."
     assert "ask_catalog_agent" in fake.calls[0]["tools"]                     # it was the team
 
 

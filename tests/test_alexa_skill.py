@@ -125,3 +125,69 @@ def test_volume_is_sent_and_spoken():
     speech, end = skill_logic.volume("SetVolumeIntent", "20", "u", CONN, set(), hub)
     assert hub.sent == ["volume 20"] and "20" in speech and end
     assert skill_logic.volume("SetVolumeIntent", None, "u", CONN, set(), FakeHub())[1] is False
+
+
+
+class FakeWs:
+    def __init__(self, replies):
+        self.replies, self.closed = list(replies), False
+
+    def recv(self, wait):
+        if not self.replies:
+            raise TimeoutError("no answer")
+        r = self.replies.pop(0)
+        return r(self) if callable(r) else r
+
+    def close(self):
+        self.closed = True
+
+
+class RoundTripHub(FakeHub):
+    """Answers like Agent A: the reply carries the command's id."""
+    def __init__(self, answer, **kw):
+        super().__init__(**kw)
+        self.answer, self.ws, self.cids = answer, None, []
+
+    def client_url(self, conn, user):
+        return f"wss://x/{user}"
+
+    def send(self, conn, text, cid=None, reply_to=None):
+        self.sent.append(text)
+        self.cids.append((cid, reply_to))
+        import json as j
+        if self.answer is not None:
+            self.ws.replies = ['{"id": "someone-else", "text": "no"}', "not json", j.dumps({"id": cid, "text": self.answer})]
+        return self.status
+
+
+def test_a_quick_command_speaks_agent_as_answer():
+    hub = RoundTripHub("Volume 30 → 35.")
+
+    def open_ws(url, timeout):
+        hub.ws = FakeWs([])
+        return hub.ws
+    speech, end = skill_logic.volume("VolumeUpIntent", None, "u", CONN, set(), hub, open_ws)
+    assert speech == "Volume 30  to  35.".replace("  ", " ") and end
+    cid, reply_to = hub.cids[0]
+    assert cid == reply_to and cid.startswith("alexa-") and hub.ws.closed
+
+
+def test_no_answer_in_time_still_confirms():
+    hub = RoundTripHub(None)
+
+    def open_ws(url, timeout):
+        hub.ws = FakeWs([])
+        return hub.ws
+    speech, end = skill_logic.quick("PauseTvIntent", "u", CONN, set(), hub, open_ws)
+    assert speech == "Pausing." and hub.sent == ["pause"] and hub.ws.closed
+
+
+def test_quick_intents_become_words_agent_a_routes():
+    from concierge import router
+    expected = {"pause": "MEDIA", "resume": "MEDIA", "is the tv on?": "STATUS"}
+    for intent, text in skill_logic.QUICK_TEXT.items():
+        assert router.by_rules(text).kind == expected[text], intent
+
+
+def test_speech_is_escaped():
+    assert skill_logic.speakable("Tom & Jerry → 5") == "Tom &amp; Jerry to 5"

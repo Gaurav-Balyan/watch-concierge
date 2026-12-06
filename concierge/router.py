@@ -10,6 +10,7 @@ ROUTES
     SONG     "play tum hi ho by arijit singh"  -> workflows.play_song    (code, 0 model calls)
     STATUS   "is the tv on?"                   -> workflows.tv_status    (code, 0 model calls)
     VOLUME   "louder", "volume 20", "mute"     -> workflows.volume       (code, 0 model calls; rules only)
+    MEDIA    "pause", "resume", "play"         -> workflows.media        (code, 0 model calls; rules only)
     TASTE    "I don't like horror"             -> skills/taste.md        (an agent: judgement needed)
     SUGGEST  "me and Mishika, something ..."   -> skills/suggest.md      (an agent: judgement needed)
     FALLBACK anything else                     -> multi_agent.run_team   (the Phase 3 team)
@@ -25,7 +26,7 @@ from dataclasses import dataclass, field
 from common import config
 
 ROUTES = ("PLAY", "SONG", "STATUS", "TASTE", "SUGGEST", "FALLBACK")   # what the router MODEL may answer
-# VOLUME is matched by rules only: a model guess must never change the volume.
+# VOLUME and MEDIA are matched by rules only: a model guess must never change the volume or pause the TV.
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,24 @@ def parse_volume(text: str) -> dict | None:
     return None
 
 
+_PAUSE = re.compile(r"^(?:pause|pause\s+(?:it|this|that|the\s+(?:movie|film|show|tv|video|episode|series))|hold\s+on|"
+                    r"stop\s+for\s+a\s+(?:sec|second|moment|bit))$", re.I)
+_RESUME = re.compile(r"^(?:resume|continue|unpause|un-pause|play|keep\s+playing|carry\s+on|"
+                     r"(?:resume|continue|unpause)\s+(?:it|playback|playing|watching|the\s+(?:movie|film|show|tv|video|episode|series)))$",
+                     re.I)
+
+
+def parse_media(text: str) -> dict | None:
+    """'pause' / 'pause the movie' -> {action: pause}; 'resume' / 'continue' / 'play' (no title) -> {action: play}.
+    'play it' stays out: while a question is open it means "yes, play that one"."""
+    t = " ".join(strip_polite(text).split()).strip(" .!?")
+    if _PAUSE.match(t):
+        return {"action": "pause"}
+    if _RESUME.match(t):
+        return {"action": "play"}
+    return None
+
+
 def by_rules(request: str) -> Route | None:
     """A route the rules are SURE of, or None."""
     text = " ".join(request.split())
@@ -127,6 +146,9 @@ def by_rules(request: str) -> Route | None:
     volume = parse_volume(text)
     if volume:
         return Route("VOLUME", "asks to change or read the volume", "rule", volume)
+    media = parse_media(text)
+    if media:
+        return Route("MEDIA", "asks to pause or resume", "rule", media)
     if _STATUS.search(text) and not _PLAY.match(core):
         return Route("STATUS", "asks about the TV's state", "rule")
     if _SONG.search(core):

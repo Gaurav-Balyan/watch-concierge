@@ -93,7 +93,7 @@ def test_rules_route_clear_requests():
 
 
 def test_unclear_requests_are_not_guessed():
-    for request in ("taaki taaki rumba", "game changer", "pause the tv", "play something good"):
+    for request in ("taaki taaki rumba", "game changer", "switch to hdmi 2", "play something good"):
         r = router.by_rules(request)
         assert r is None or r.kind not in ("PLAY", "SONG"), (request, r)
 
@@ -101,7 +101,7 @@ def test_unclear_requests_are_not_guessed():
 def test_without_a_router_model_unclear_means_fallback():
     saved, config.ROUTER_MODEL = config.ROUTER_MODEL, ""
     try:
-        r = asyncio.run(router.route("pause the tv"))
+        r = asyncio.run(router.route("switch to hdmi 2"))
     finally:
         config.ROUTER_MODEL = saved
     assert (r.kind, r.source) == ("FALLBACK", "default"), r
@@ -273,9 +273,9 @@ def test_tv_status_uses_only_tv_status():
 
 # ----------------------------------------------------------------- fallback
 def test_unclear_request_goes_to_the_team():
-    fake = RecordingGroq([reply(text="Sorry, I can't pause the TV.")])          # the Supervisor's one call
-    answer, trace = run("pause the tv", model=lambda: fake)
-    assert trace[0]["args"]["route"] == "FALLBACK" and answer == "Sorry, I can't pause the TV."
+    fake = RecordingGroq([reply(text="Sorry, I can't switch inputs.")])          # the Supervisor's one call
+    answer, trace = run("switch to hdmi 2", model=lambda: fake)
+    assert trace[0]["args"]["route"] == "FALLBACK" and answer == "Sorry, I can't switch inputs."
     assert "ask_catalog_agent" in fake.calls[0]["tools"]                        # it was the team
 
 

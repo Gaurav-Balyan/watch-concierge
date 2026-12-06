@@ -77,7 +77,7 @@ def test_device_token_can_play_and_the_server_knows_who_asked():
     token = keycloak_token("mishika", "openid device-mcp")
     names, result = asyncio.run(call_with(token, "play_title",
                                           {"service": "netflix", "content_id": "82182295", "title": "The Friend"}))
-    assert sorted(names) == ["play_title", "set_volume", "tv_status"], names
+    assert sorted(names) == ["media_control", "play_title", "set_volume", "tv_status"], names
     assert result["status"] == "dry_run", result          # the TV was not touched
     time.sleep(0.2)
     assert "play_title requested by mishika" in SERVER_LOG.read_text(encoding="utf-8")

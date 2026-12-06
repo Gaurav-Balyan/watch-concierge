@@ -222,6 +222,7 @@ async def _volume(action: str, amount: int) -> dict:
                 result = {"status": "done", "action": action, "previous": current, "volume": current,
                           "muted": muted, "max": config.VOLUME_MAX, "capped": False}
                 if action == "get":
+                    log.info("set_volume get: volume %s (muted %s)", current, muted)
                     return result
                 if action in ("mute", "unmute"):
                     await c.set_mute(action == "mute")
@@ -237,6 +238,47 @@ async def _volume(action: str, amount: int) -> dict:
                 log.info("set_volume done: %s -> %s (muted %s, capped %s)", current, result["volume"],
                          result["muted"], result["capped"])
                 return result
+            finally:
+                with contextlib.suppress(Exception):
+                    await c.disconnect()
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True))
+async def media_control(action: Literal["pause", "play"]) -> dict:
+    """Pause or resume what is playing on the TV (the remote's pause / play key). Never switches the TV on.
+
+    Args:
+        action: pause, or play (resume what is paused). To START a title, use play_title instead.
+    """
+    who = caller_name()
+    log.info("media_control requested by %s: %s dry_run=%s", who, action, config.DEVICE_DRY_RUN)
+    if config.DEVICE_DRY_RUN:
+        return {"status": "dry_run", "dry_run": True, "command_sent": False, "action": action,
+                "message": "Dry-run mode: no command was sent to the TV."}
+    try:
+        return await asyncio.wait_for(_media(action), VOLUME_TIMEOUT)
+    except tv.TVUnreachable as e:
+        raise ToolError(f"TV_OFF: {e}. Nothing was sent (the TV is not switched on for this).") from e
+    except (asyncio.TimeoutError, TimeoutError) as e:
+        raise ToolError("TIMEOUT: the TV did not answer in time.") from e
+
+
+async def _media(action: str) -> dict:
+    async with _action_lock:
+        with stdout_to_log():
+            try:
+                c = await asyncio.wait_for(tv.connect(), 8)
+            except Exception as e:  # noqa: BLE001
+                raise tv.TVUnreachable(f"the TV is not answering ({type(e).__name__})") from e
+            try:
+                state = tv.power_state(await c.get_power_state())
+                if state not in tv.ON_STATES:
+                    raise tv.TVUnreachable(f"the TV is in standby ({state})")
+                await c.button("PAUSE" if action == "pause" else "PLAY")
+                app = c.tv_state.current_app_id
+                log.info("media_control done: %s in %s", action, app)
+                return {"status": "sent", "verified": False, "action": action, "foreground_app": app}
             finally:
                 with contextlib.suppress(Exception):
                     await c.disconnect()

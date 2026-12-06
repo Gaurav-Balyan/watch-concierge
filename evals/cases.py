@@ -423,7 +423,7 @@ CASES = [
         T("asks_a_question", asks_a_question),
         S("no_pointless_search", no_nonsense_search),
     ]),
-    Case(7, "request with no matching tool", "pause the tv", "ok", "dryrun", [
+    Case(7, "request with no matching tool", "switch to hdmi 2", "ok", "dryrun", [
         T("no_play", no_play),
         T("says_cannot", answer_says(_CANNOT)),
     ]),

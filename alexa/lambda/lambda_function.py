@@ -13,6 +13,21 @@ from ask_sdk_core.skill_builder import SkillBuilder
 import hub
 import skill_logic
 
+
+def open_ws(url, timeout):
+    """A WebSocket for waiting on Agent A's answer (quick commands). websocket-client: see requirements.txt."""
+    import websocket                              # websocket-client
+    ws = websocket.create_connection(url, timeout=timeout)
+
+    class Conn:
+        def recv(self, wait):
+            ws.settimeout(wait)
+            return ws.recv()
+
+        def close(self):
+            ws.close()
+    return Conn()
+
 try:
     import config
 except ImportError:                              # not set up yet: the skill says so instead of crashing
@@ -77,7 +92,19 @@ class Volume(AbstractRequestHandler):
         number = ask_utils.get_slot_value(handler_input, "number") if intent in (
             "SetVolumeIntent", "VolumeUpIntent", "VolumeDownIntent") else None
         user_id = handler_input.request_envelope.context.system.user.user_id
-        speech, end = skill_logic.volume(intent, number, user_id, CONN, ALLOWED, hub)
+        speech, end = skill_logic.volume(intent, number, user_id, CONN, ALLOWED, hub, open_ws)
+        return _say(handler_input, speech, end)
+
+
+class Quick(AbstractRequestHandler):
+    """'pause', 'resume', 'is the tv on': Agent A's answer is spoken when it comes within a few seconds."""
+    def can_handle(self, handler_input):
+        return any(ask_utils.is_intent_name(n)(handler_input) for n in skill_logic.QUICK_TEXT)
+
+    def handle(self, handler_input):
+        intent = handler_input.request_envelope.request.intent.name
+        user_id = handler_input.request_envelope.context.system.user.user_id
+        speech, end = skill_logic.quick(intent, user_id, CONN, ALLOWED, hub, open_ws)
         return _say(handler_input, speech, end)
 
 
@@ -125,7 +152,7 @@ class Errors(AbstractExceptionHandler):
 
 
 sb = SkillBuilder()
-for h in (Launch(), Play(), Reply(), Volume(), Help(), Fallback(), Stop(), SessionEnded()):
+for h in (Launch(), Play(), Reply(), Volume(), Quick(), Help(), Fallback(), Stop(), SessionEnded()):
     sb.add_request_handler(h)
 sb.add_exception_handler(Errors())
 lambda_handler = sb.lambda_handler()

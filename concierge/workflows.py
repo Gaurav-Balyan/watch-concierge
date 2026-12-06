@@ -5,6 +5,7 @@ Phase 3, Step 7: WORKFLOWS. Fixed steps in code for requests that need no judgem
     SONG   Agent B search_youtube -> play the first video -> a fixed sentence
     STATUS tv_status -> a fixed sentence
     VOLUME set_volume -> a fixed sentence (Phase 10: up / down / set / mute / unmute / get)
+    MEDIA  media_control -> a fixed sentence (Phase 10: pause / resume)
 
 0 model calls. The POLICIES that were prompt lines (and that the evals showed holding only sometimes)
 are `if` statements here, so they always hold and a unit test can prove them:
@@ -275,3 +276,24 @@ def volume_answer(r: dict) -> str:
         return f"The volume is already {v}; I don't go above {top}."
     capped = f" That's the most I allow ({top})." if r.get("capped") else ""
     return f"Volume {prev} → {v}.{capped}{muted}"
+
+
+# ---------------------------------------------------------------- MEDIA (Phase 10): pause / resume
+
+async def media(params: dict, trace: list | None) -> str:
+    action = "pause" if params.get("action") == "pause" else "play"
+    async with engine.McpToolbox(_servers("device")) as box:
+        text, is_error = await engine.call_traced(box, "media_control", {"action": action}, trace, "workflow:media")
+    if is_error:
+        if "TV_OFF" in text:
+            return "The TV is off, so there's nothing to " + ("pause." if action == "pause" else "resume.")
+        return f"I couldn't {'pause' if action == 'pause' else 'resume'}: {' '.join(text.split())[:200]}"
+    return media_answer(json.loads(text))
+
+
+def media_answer(r: dict) -> str:
+    action = r.get("action")
+    if r.get("status") == "dry_run":
+        return ("That was only a simulation (dry run): no command was sent to the TV. "
+                f"It would have pressed {'Pause' if action == 'pause' else 'Play'}.")
+    return "Paused." if action == "pause" else "Resumed."

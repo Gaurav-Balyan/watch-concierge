@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import io
 import json
+import time
 import sys
 from pathlib import Path
 
@@ -184,3 +185,56 @@ def test_tv_wake_is_never_sent_in_dry_run(monkeypatch):
     monkeypatch.setattr(config, "DEVICE_DRY_RUN", False)
     monkeypatch.delenv("TV_MAC", raising=False)
     assert prewarm.tv_wake() is False
+
+
+
+# ---------------------------------------------------------------- quick commands: the answer goes back to Alexa
+def test_reply_to_is_kept_only_for_the_skills_own_reply_users():
+    c = voice_hub.Commands(clock=lambda: 1000)
+    ok = json.dumps({"id": "r-1", "text": "louder", "ts": 1000, "reply_to": "alexa-0123456789abcdef"})
+    assert c.accept_full(ok) == ("r-1", "louder", "alexa-0123456789abcdef")
+    for bad in ("agent-a", "alexa-XYZ", "alexa-", 5):
+        msg = json.dumps({"id": f"r-{bad}", "text": "louder", "ts": 1000, "reply_to": bad})
+        assert c.accept_full(msg)[2] is None, bad
+
+
+def test_the_answer_is_sent_back_when_a_reply_is_asked(monkeypatch):
+    sent = []
+
+    async def fake_reply(conn, hub, user, payload, post=None):
+        sent.append((user, payload))
+        return 202
+    monkeypatch.setattr(voice_hub, "reply", fake_reply)
+    msgs = [json.dumps({"id": "q-1", "text": "louder", "ts": time.time(), "reply_to": "alexa-00000000aaaa"}),
+            json.dumps({"id": "q-2", "text": "play x", "ts": time.time()})]
+    stop = asyncio.Event()
+
+    class Ws:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def __aiter__(self): return self
+        async def __anext__(self):
+            if msgs:
+                return msgs.pop(0)
+            stop.set()
+            raise StopAsyncIteration
+
+    async def on_command(text):
+        return f"answer to {text}"
+    with contextlib.redirect_stdout(io.StringIO()):
+        asyncio.run(voice_hub.listen(CONN, "concierge", "agent-a", on_command, connect=lambda *a, **k: Ws(), stop=stop))
+    assert sent == [("alexa-00000000aaaa", {"id": "q-1", "text": "answer to louder"})]     # q-2 asked for no reply
+
+
+def test_the_rest_reply_is_signed_for_its_url():
+    seen = {}
+
+    async def post(url, body, headers):
+        seen.update(url=url, body=body, headers=headers)
+        return 202
+    assert asyncio.run(voice_hub.reply(CONN, "concierge", "alexa-00000000aaaa", {"id": "q", "text": "Muted."},
+                                       post=post)) == 202
+    assert seen["url"].endswith("/api/hubs/concierge/users/alexa-00000000aaaa/:send?api-version=2024-01-01")
+    token = seen["headers"]["Authorization"].split()[1]
+    claims = jwt.decode(token, options={"verify_signature": False})
+    assert claims["aud"] == seen["url"].split("?")[0]

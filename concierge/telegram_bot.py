@@ -163,7 +163,9 @@ class TelegramBot:
         owner = sorted(self.allowed)[0]
         print(f"[voice] Alexa: {text[:100]!r}", flush=True)
         await self.say(owner, f"🔊 Alexa: {text}")
-        await self.say(owner, await self.answer(owner, text))
+        answer = await self.answer(owner, text)
+        await self.say(owner, answer)
+        return answer                                    # voice_hub sends it back when Alexa waits (quick commands)
 
     async def _keep_typing(self, chat_id):
         while True:                                         # Telegram shows "typing..." for ~5 s per call

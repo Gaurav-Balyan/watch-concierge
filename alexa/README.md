@@ -32,7 +32,12 @@ arrives in Telegram. Answer there, or by voice:
 ## Volume
 "Alexa, tell home cinema **louder**" / "**quieter**" / "**volume up by ten**" / "**volume twenty**" / "**mute**" /
 "**unmute**" / "**what's the volume**". Plain "Alexa, volume up" changes the ECHO, not the TV. Never above
-VOLUME_MAX (60) in Agent A's config; the TV is never switched on for this.
+VOLUME_MAX (90) in Agent A's config; the TV is never switched on for this.
+
+## Pause, resume, "is the TV on?"
+"Alexa, tell home cinema **pause**" / "**resume**" / "**continue**" / "**is the TV on**".
+For these and the volume, Alexa waits a few seconds for Agent A's answer and SPEAKS it ("Volume 30 to 35",
+"Paused"); plays and searches still answer in Telegram. This needs `websocket-client` (in requirements.txt).
 
 ## If something goes wrong
 - "Your home system isn't online": the Telegram bot isn't running, or its window doesn't say `[voice] listening`.

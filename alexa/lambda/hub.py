@@ -3,7 +3,8 @@ Send a voice command to Agent A through the Azure Web PubSub hub (Phase 10). Sta
 runs in the Alexa-hosted skill (AWS Lambda, Python 3.8+) and on the PC (tools/voice_send.py).
 
     connected(conn)            -> True if Agent A (user "agent-a") has a WebSocket open to the hub right now
-    send(conn, text, cid=None) -> posts {"id","text","source":"alexa","ts"} to Agent A
+    send(conn, text, cid=None, reply_to=None) -> posts {"id","text","source":"alexa","ts"[,"reply_to"]} to Agent A
+    client_url(conn, user)     -> a WebSocket address for a short-lived hub user (the skill waits there for an answer)
 
 REST authentication (Web PubSub data plane): a JWT, HS256, signed with the hub's AccessKey, audience = the request
 URL without its query. The key comes from the hub's connection string ("Endpoint=https://...;AccessKey=...").
@@ -59,6 +60,19 @@ def connected(conn: str) -> bool:
     return _request(conn, "HEAD", f"users/{USER}") == 200
 
 
-def send(conn: str, text: str, cid=None) -> int:
+def client_url(conn: str, user: str, ttl_s: int = 60, now=None) -> str:
+    """wss://<host>/client/hubs/concierge?access_token=<JWT aud=client url, sub=user>, signed with the key."""
+    endpoint, key = parse(conn)
+    aud = f"{endpoint}/client/hubs/{HUB}"
+    now = int(now or time.time())
+    header = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    payload = _b64(json.dumps({"aud": aud, "sub": user, "iat": now, "exp": now + ttl_s}, separators=(",", ":")).encode())
+    signature = hmac.new(key.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()
+    return "wss://" + aud.split("://", 1)[1] + f"?access_token={header}.{payload}.{_b64(signature)}"
+
+
+def send(conn: str, text: str, cid=None, reply_to=None) -> int:
     msg = {"id": cid or f"alexa-{uuid.uuid4().hex[:16]}", "text": text, "source": "alexa", "ts": time.time()}
+    if reply_to:
+        msg["reply_to"] = reply_to
     return _request(conn, "POST", f"users/{USER}/:send", json.dumps(msg).encode("utf-8"))

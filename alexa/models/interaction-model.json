@@ -169,6 +169,49 @@
             "how loud is it",
             "what is the volume level"
           ]
+        },
+        {
+          "name": "AMAZON.PauseIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.ResumeIntent",
+          "samples": []
+        },
+        {
+          "name": "PauseTvIntent",
+          "samples": [
+            "pause the movie",
+            "pause the tv",
+            "pause it",
+            "pause the show",
+            "pause the video",
+            "hold on",
+            "stop for a second"
+          ]
+        },
+        {
+          "name": "ResumeTvIntent",
+          "samples": [
+            "continue",
+            "unpause",
+            "keep playing",
+            "resume the movie",
+            "resume the tv",
+            "resume it",
+            "continue the movie",
+            "continue watching",
+            "carry on"
+          ]
+        },
+        {
+          "name": "TvStatusIntent",
+          "samples": [
+            "is the tv on",
+            "is the tv off",
+            "tv status",
+            "what is the tv doing"
+          ]
         }
       ],
       "types": [
