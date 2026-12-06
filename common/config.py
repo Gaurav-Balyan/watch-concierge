@@ -186,6 +186,11 @@ GROQ_MAX_RETRIES = _int("GROQ_MAX_RETRIES", 2)
 # From standby it answers within seconds; from fully OFF it never will (WoL cannot wake it), so waiting
 # the full connect loop (~40-90 s) was wasted. Raise this if a TV in standby is reported unreachable.
 TV_WAKE_WINDOW = _int("TV_WAKE_WINDOW", 25)
+# Volume (set_volume on device-mcp). VOLUME_MAX caps every change, so a misheard "volume ninety" cannot blast the
+# room; "louder" / "quieter" move by VOLUME_STEP. A level the TV is already above VOLUME_MAX (set with the remote)
+# is never raised further, and "up" never lowers it.
+VOLUME_MAX = _int("VOLUME_MAX", 60)
+VOLUME_STEP = _int("VOLUME_STEP", 5)
 # Failure drills ONLY (never set this in .env for normal use): crash the process at a graph node.
 # "suggest" = crash as the node starts; "play:after" = crash after the node's work, before it is saved;
 # "play:after_lookup" = after Agent B answered, before the TV is touched (Phase 7g). See concierge/chaos.py.

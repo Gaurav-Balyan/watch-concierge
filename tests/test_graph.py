@@ -54,14 +54,14 @@ def tools(trace):
 # ----------------------------------------------------------------- shape
 def test_the_graph_has_the_designed_shape():
     g = graph.GRAPH.get_graph()
-    assert set(g.nodes) == {"__start__", "route", "play", "song", "status", "taste", "suggest", "fallback",
+    assert set(g.nodes) == {"__start__", "route", "play", "song", "status", "volume", "taste", "suggest", "fallback",
                             "ask", "choose", "remember", "__end__"}, set(g.nodes)
     edges = {(e.source, e.target) for e in g.edges}
     assert edges == {("__start__", "route"),
-                     *(("route", n) for n in ("play", "song", "status", "taste", "suggest", "fallback")),
+                     *(("route", n) for n in ("play", "song", "status", "volume", "taste", "suggest", "fallback")),
                      ("play", "fallback"), ("play", "remember"), ("song", "fallback"), ("song", "remember"),
                      ("play", "ask"), ("ask", "choose"), ("choose", "ask"), ("choose", "remember"),   # idea 1
-                     ("status", "remember"), ("taste", "suggest"), ("taste", "remember"),
+                     ("status", "remember"), ("volume", "remember"), ("taste", "suggest"), ("taste", "remember"),
                      ("suggest", "remember"), ("fallback", "remember"),
                      ("remember", "__end__")}, edges                     # idea 1c: every turn ends in remember
 

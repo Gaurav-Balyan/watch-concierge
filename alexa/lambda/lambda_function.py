@@ -67,6 +67,20 @@ class Reply(AbstractRequestHandler):
         return _say(handler_input, speech, end)
 
 
+class Volume(AbstractRequestHandler):
+    """'louder', 'quieter', 'volume twenty', 'mute', 'unmute', 'what is the volume'."""
+    def can_handle(self, handler_input):
+        return any(ask_utils.is_intent_name(n)(handler_input) for n in (*skill_logic.VOLUME_TEXT, "SetVolumeIntent"))
+
+    def handle(self, handler_input):
+        intent = handler_input.request_envelope.request.intent.name
+        number = ask_utils.get_slot_value(handler_input, "number") if intent in (
+            "SetVolumeIntent", "VolumeUpIntent", "VolumeDownIntent") else None
+        user_id = handler_input.request_envelope.context.system.user.user_id
+        speech, end = skill_logic.volume(intent, number, user_id, CONN, ALLOWED, hub)
+        return _say(handler_input, speech, end)
+
+
 class Help(AbstractRequestHandler):
     def can_handle(self, handler_input):
         return ask_utils.is_intent_name("AMAZON.HelpIntent")(handler_input)
@@ -111,7 +125,7 @@ class Errors(AbstractExceptionHandler):
 
 
 sb = SkillBuilder()
-for h in (Launch(), Play(), Reply(), Help(), Fallback(), Stop(), SessionEnded()):
+for h in (Launch(), Play(), Reply(), Volume(), Help(), Fallback(), Stop(), SessionEnded()):
     sb.add_request_handler(h)
 sb.add_exception_handler(Errors())
 lambda_handler = sb.lambda_handler()

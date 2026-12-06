@@ -5,6 +5,7 @@ the PC (tests/test_alexa_skill.py); lambda_function.py only wires these function
     play(query, user_id, conn, allowed, hub) -> (speech, end_session)
     reply(text, user_id, conn, allowed, hub) -> (speech, end_session): an ANSWER to Agent A's open question
                                                ("yes", "prime", "2", "cancel"), passed on as it is
+    volume(intent, number, user_id, conn, allowed, hub) -> the TV's volume: louder, quieter, a level, mute
     warm(conn, hub)  -> on launch, ask Agent A to start waking the TV and Agent B while the title is being said
 """
 from xml.sax.saxutils import escape
@@ -14,7 +15,8 @@ WARM = "__warm__"       # Agent A: concierge/prewarm.py WARM          # Agent A 
 
 WELCOME = "Home cinema here. What should I play?"
 HELP = ("Tell me what to watch, for example: play The Friend, or: play Panchayat on Prime. "
-        "If the concierge asks a question in Telegram, you can answer here: say yes, no, Prime, or number two.")
+        "If the concierge asks a question in Telegram, you can answer here: say yes, no, Prime, or number two. "
+        "For the volume, say louder, quieter, volume twenty, or mute.")
 ASK = "What should I play?"
 OFFLINE = "Your home system isn't online right now, so I can't reach the TV. Is the concierge running on your PC?"
 NOT_ALLOWED = "Sorry, this concierge only takes commands from its owner."
@@ -76,6 +78,32 @@ def reply(text, user_id, conn, allowed, hub):
     if not text:
         return REPLY_HELP, False
     return _deliver(text, user_id, conn, allowed, hub, f"Okay, I told the concierge: {escape(text)}.")
+
+
+VOLUME_TEXT = {"VolumeUpIntent": "volume up", "VolumeDownIntent": "volume down", "MuteIntent": "mute",
+               "UnmuteIntent": "unmute", "GetVolumeIntent": "what's the volume?"}
+VOLUME_SAID = {"VolumeUpIntent": "Turning it up.", "VolumeDownIntent": "Turning it down.", "MuteIntent": "Muting the TV.",
+               "UnmuteIntent": "Unmuting the TV.", "GetVolumeIntent": "Checking. The level is in Telegram."}
+
+
+def volume_text(intent, number=None):
+    """The words Agent A's volume rules understand (concierge/router.py: parse_volume)."""
+    n = str(number or "").strip()
+    n = n if n.isdigit() and len(n) <= 3 else ""
+    if intent == "SetVolumeIntent":
+        return f"volume {n}" if n else ""
+    text = VOLUME_TEXT.get(intent, "")
+    if n and intent in ("VolumeUpIntent", "VolumeDownIntent"):
+        text += f" by {min(int(n), 20)}"
+    return text
+
+
+def volume(intent, number, user_id, conn, allowed, hub):
+    text = volume_text(intent, number)
+    if not text:
+        return "Say a level, for example: volume twenty.", False
+    said = f"Setting the volume to {escape(text.split()[-1])}." if intent == "SetVolumeIntent" else VOLUME_SAID[intent]
+    return _deliver(text, user_id, conn, allowed, hub, said)
 
 
 def warm(conn, hub) -> bool:

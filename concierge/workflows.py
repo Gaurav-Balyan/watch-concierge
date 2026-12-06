@@ -4,6 +4,7 @@ Phase 3, Step 7: WORKFLOWS. Fixed steps in code for requests that need no judgem
     PLAY   Agent B lookup_title -> decide (code) -> play_title -> a fixed sentence
     SONG   Agent B search_youtube -> play the first video -> a fixed sentence
     STATUS tv_status -> a fixed sentence
+    VOLUME set_volume -> a fixed sentence (Phase 10: up / down / set / mute / unmute / get)
 
 0 model calls. The POLICIES that were prompt lines (and that the evals showed holding only sometimes)
 are `if` statements here, so they always hold and a unit test can prove them:
@@ -239,3 +240,38 @@ def status_answer(s: dict) -> str:
             f" (Error: {s['error']})" if s.get("error") and s.get("network_answers") is not True else "")
     app = s.get("foreground_app")
     return f"Yes, the TV is on (power state: {s.get('power_state')})" + (f", showing {app}." if app else ".")
+
+# ---------------------------------------------------------------- VOLUME (Phase 10)
+
+async def volume(params: dict, trace: list | None) -> str:
+    args = {"action": params.get("action", "get"), "amount": int(params.get("amount") or 0)}
+    async with engine.McpToolbox(_servers("device")) as box:
+        text, is_error = await engine.call_traced(box, "set_volume", args, trace, "workflow:volume")
+    if is_error:
+        if "TV_OFF" in text:
+            return "The TV is off, so I didn't change the volume (I don't switch it on just for that)."
+        if "INVALID_INPUT" in text:
+            return "A volume level goes from 0 to 100, and up or down by 1 to 20 steps."
+        return f"I couldn't change the volume: {' '.join(text.split())[:200]}"
+    return volume_answer(json.loads(text))
+
+
+def volume_answer(r: dict) -> str:
+    """The sentence for a set_volume result (a template: it says only what the result says)."""
+    action = r.get("action")
+    if r.get("status") == "dry_run":
+        what = {"get": "read the volume", "mute": "muted the TV", "unmute": "unmuted the TV"}.get(
+            action, f"set the volume {action} {r.get('amount') or ''}".strip())
+        return f"That was only a simulation (dry run): no command was sent to the TV. It would have {what}."
+    v, prev, top = r.get("volume"), r.get("previous"), r.get("max")
+    muted = " (muted)" if r.get("muted") else ""
+    if action == "get":
+        return f"The volume is {v}{muted}."
+    if action == "mute":
+        return "Muted."
+    if action == "unmute":
+        return f"Unmuted. The volume is {v}."
+    if r.get("capped") and v == prev:
+        return f"The volume is already {v}; I don't go above {top}."
+    capped = f" That's the most I allow ({top})." if r.get("capped") else ""
+    return f"Volume {prev} → {v}.{capped}{muted}"

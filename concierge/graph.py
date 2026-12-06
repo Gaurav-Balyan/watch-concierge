@@ -234,6 +234,11 @@ async def status_node(state: State, trace) -> dict:
     return {"answer": await workflows.tv_status(state["route"]["params"], trace)}
 
 
+@node("volume")
+async def volume_node(state: State, trace) -> dict:
+    return {"answer": await workflows.volume(state["route"]["params"], trace)}
+
+
 @node("taste")
 async def taste_node(state: State, trace) -> dict:
     return {"answer": await skill_agents.taste_agent().run(state["request"], trace)}
@@ -263,7 +268,7 @@ async def remember_node(state: State, trace) -> dict:
 
 # ---------------------------------------------------------------- edges (the decisions)
 
-WORKFLOW_NODES = {"PLAY": "play", "SONG": "song", "STATUS": "status"}
+WORKFLOW_NODES = {"PLAY": "play", "SONG": "song", "STATUS": "status", "VOLUME": "volume"}
 
 
 def after_route(state: State) -> str:
@@ -318,15 +323,17 @@ def build(checkpointer=None):
     # server dies. The agent nodes are NOT retried here: a repeat re-runs every model call, and Groq
     # retries are already done inside the SDK (one retry layer only).
     g.add_node("ask", ask_node)
+    g.add_node("volume", volume_node)              # NOT retried: "louder" twice would be louder twice
     for name, fn in (("play", play_node), ("song", song_node), ("status", status_node), ("choose", choose_node)):
         g.add_node(name, fn, retry_policy=NODE_RETRY)
     g.add_edge(START, "route")
-    g.add_conditional_edges("route", after_route, ["play", "song", "status", "taste", "suggest", "fallback"])
+    g.add_conditional_edges("route", after_route, ["play", "song", "status", "volume", "taste", "suggest", "fallback"])
     g.add_conditional_edges("play", after_play, ["ask", "fallback", "remember"])
     g.add_edge("ask", "choose")
     g.add_conditional_edges("choose", after_choose, ["ask", "remember"])
     g.add_conditional_edges("song", after_workflow, ["fallback", "remember"])
     g.add_edge("status", "remember")               # tv_status always answers (never "not mine")
+    g.add_edge("volume", "remember")
     g.add_conditional_edges("taste", after_taste, ["suggest", "remember"])
     g.add_edge("suggest", "remember")
     g.add_edge("fallback", "remember")
@@ -454,6 +461,10 @@ async def chat_turn(line: str, thread: str | None) -> tuple[str, str]:
     the open question, unless it is a new request (1b): then the question is closed first."""
     thread = thread or new_request_id()
     question = await open_question(thread)
+    route = router.by_rules(line)
+    if question and route and route.kind == "VOLUME":
+        # Phase 10: "louder" while "Netflix or Prime?" waits: change the volume, keep the question open.
+        return await workflows.volume(route.params, None), thread
     if question and turn_kind(line, question) == "new":
         # The person changed the subject: close the old question cleanly (it would wait forever).
         await run_durable(None, thread, reply="cancel")

@@ -79,6 +79,96 @@
             "{ordinal} one",
             "the {ordinal}"
           ]
+        },
+        {
+          "name": "VolumeUpIntent",
+          "slots": [
+            {
+              "name": "number",
+              "type": "AMAZON.NUMBER"
+            }
+          ],
+          "samples": [
+            "louder",
+            "volume up",
+            "turn it up",
+            "turn up the volume",
+            "turn the volume up",
+            "make it louder",
+            "increase the volume",
+            "a bit louder",
+            "volume up by {number}",
+            "turn it up by {number}",
+            "louder by {number}"
+          ]
+        },
+        {
+          "name": "VolumeDownIntent",
+          "slots": [
+            {
+              "name": "number",
+              "type": "AMAZON.NUMBER"
+            }
+          ],
+          "samples": [
+            "quieter",
+            "softer",
+            "volume down",
+            "turn it down",
+            "turn down the volume",
+            "turn the volume down",
+            "make it quieter",
+            "lower the volume",
+            "decrease the volume",
+            "a bit quieter",
+            "volume down by {number}",
+            "turn it down by {number}",
+            "quieter by {number}"
+          ]
+        },
+        {
+          "name": "SetVolumeIntent",
+          "slots": [
+            {
+              "name": "number",
+              "type": "AMAZON.NUMBER"
+            }
+          ],
+          "samples": [
+            "volume {number}",
+            "set the volume to {number}",
+            "set volume to {number}",
+            "volume to {number}",
+            "change the volume to {number}",
+            "put the volume at {number}"
+          ]
+        },
+        {
+          "name": "MuteIntent",
+          "samples": [
+            "mute",
+            "mute the tv",
+            "mute it",
+            "silence the tv"
+          ]
+        },
+        {
+          "name": "UnmuteIntent",
+          "samples": [
+            "unmute",
+            "unmute the tv",
+            "unmute it",
+            "sound back on"
+          ]
+        },
+        {
+          "name": "GetVolumeIntent",
+          "samples": [
+            "what is the volume",
+            "what's the volume",
+            "how loud is it",
+            "what is the volume level"
+          ]
         }
       ],
       "types": [

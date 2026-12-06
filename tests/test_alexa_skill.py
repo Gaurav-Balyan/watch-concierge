@@ -105,3 +105,23 @@ def test_the_interaction_model_has_the_answer_intents():
     names = {i["name"] for i in model["intents"]}
     assert {"PlayIntent", "AnswerIntent", "AMAZON.YesIntent", "AMAZON.NoIntent"} <= names
     assert model["invocationName"] == "home cinema"
+
+
+def test_volume_intents_become_words_agent_a_routes():
+    from concierge import router
+    cases = {("VolumeUpIntent", None): "up", ("VolumeUpIntent", "10"): "up", ("VolumeDownIntent", "3"): "down",
+             ("SetVolumeIntent", "20"): "set", ("MuteIntent", None): "mute", ("UnmuteIntent", None): "unmute",
+             ("GetVolumeIntent", None): "get"}
+    for (intent, n), action in cases.items():
+        text = skill_logic.volume_text(intent, n)
+        r = router.by_rules(text)
+        assert r is not None and r.kind == "VOLUME" and r.params["action"] == action, (intent, n, text, r)
+    assert skill_logic.volume_text("VolumeUpIntent", "50") == "volume up by 20"     # steps capped at 20
+    assert skill_logic.volume_text("SetVolumeIntent", None) == ""
+
+
+def test_volume_is_sent_and_spoken():
+    hub = FakeHub()
+    speech, end = skill_logic.volume("SetVolumeIntent", "20", "u", CONN, set(), hub)
+    assert hub.sent == ["volume 20"] and "20" in speech and end
+    assert skill_logic.volume("SetVolumeIntent", None, "u", CONN, set(), FakeHub())[1] is False

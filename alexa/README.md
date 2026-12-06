@@ -29,6 +29,11 @@ When a play needs a choice ("Drishyam is on Prime Video, shall I play it there?"
 arrives in Telegram. Answer there, or by voice:
 "Alexa, tell home cinema **yes**" / "**no**" / "**Prime**" / "**number two**" / "**the second one**".
 
+## Volume
+"Alexa, tell home cinema **louder**" / "**quieter**" / "**volume up by ten**" / "**volume twenty**" / "**mute**" /
+"**unmute**" / "**what's the volume**". Plain "Alexa, volume up" changes the ECHO, not the TV. Never above
+VOLUME_MAX (60) in Agent A's config; the TV is never switched on for this.
+
 ## If something goes wrong
 - "Your home system isn't online": the Telegram bot isn't running, or its window doesn't say `[voice] listening`.
 - "This skill isn't set up yet": `config.py` is missing in the console, or the file was not deployed.

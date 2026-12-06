@@ -9,6 +9,7 @@ ROUTES
     PLAY     "play The Friend 2025"           -> workflows.play_title   (code, 0 model calls)
     SONG     "play tum hi ho by arijit singh"  -> workflows.play_song    (code, 0 model calls)
     STATUS   "is the tv on?"                   -> workflows.tv_status    (code, 0 model calls)
+    VOLUME   "louder", "volume 20", "mute"     -> workflows.volume       (code, 0 model calls; rules only)
     TASTE    "I don't like horror"             -> skills/taste.md        (an agent: judgement needed)
     SUGGEST  "me and Mishika, something ..."   -> skills/suggest.md      (an agent: judgement needed)
     FALLBACK anything else                     -> multi_agent.run_team   (the Phase 3 team)
@@ -23,7 +24,8 @@ from dataclasses import dataclass, field
 
 from common import config
 
-ROUTES = ("PLAY", "SONG", "STATUS", "TASTE", "SUGGEST", "FALLBACK")
+ROUTES = ("PLAY", "SONG", "STATUS", "TASTE", "SUGGEST", "FALLBACK")   # what the router MODEL may answer
+# VOLUME is matched by rules only: a model guess must never change the volume.
 
 
 @dataclass(frozen=True)
@@ -84,10 +86,47 @@ def song_query(request: str) -> str:
     return " ".join(q.split()).strip(" .!?'\"")
 
 
+# ---------------------------------------------------------------- volume (Phase 10)
+_VOL_WORD = r"(?:the\s+)?(?:volume|sound|tv|it)"
+_VOL_GET = re.compile(r"^(?:what(?:'s| is)\s+the\s+volume|how\s+loud\s+is\s+(?:it|the\s+tv)|(?:current\s+)?volume(?:\s+level)?\s*\?)",
+                      re.I)
+_VOL_MUTE = re.compile(r"^(?P<un>un-?)?mute(?:\s+(?:the\s+)?(?:tv|sound|volume|it))?$", re.I)
+_VOL_SET = re.compile(r"^(?:(?:set|change|put)\s+)?(?:the\s+)?volume\s+(?:to\s+|at\s+)?(?P<n>\d{1,3})(?:\s*%)?$", re.I)
+_VOL_UP = re.compile(r"^(?:(?:volume|sound)\s+up|louder|(?:turn|crank)\s+" + _VOL_WORD + r"\s+up|turn\s+up\s+" + _VOL_WORD +
+                     r"|(?:increase|raise)\s+(?:the\s+)?(?:volume|sound)|make\s+" + _VOL_WORD + r"\s+louder|(?:a\s+(?:bit|little)\s+)?louder)"
+                     r"(?:\s+by\s+(?P<n>\d{1,2}))?$", re.I)
+_VOL_DOWN = re.compile(r"^(?:(?:volume|sound)\s+down|quieter|softer|(?:turn)\s+" + _VOL_WORD + r"\s+down|turn\s+down\s+" + _VOL_WORD +
+                       r"|(?:decrease|lower|reduce)\s+(?:the\s+)?(?:volume|sound)|make\s+" + _VOL_WORD + r"\s+(?:quieter|softer)" r"|(?:a\s+(?:bit|little)\s+)?(?:quieter|softer))"
+                       r"(?:\s+by\s+(?P<n>\d{1,2}))?$", re.I)
+
+
+def parse_volume(text: str) -> dict | None:
+    """'louder' -> {action: up}, 'volume down by 10' -> {action: down, amount: 10}, 'volume 20' -> {action: set,
+    amount: 20}, 'mute' -> {action: mute}, "what's the volume?" -> {action: get}. Anything else: None."""
+    t = " ".join(strip_polite(text).split()).strip(" .!")
+    if _VOL_GET.match(t):
+        return {"action": "get"}
+    t = t.rstrip("?")
+    m = _VOL_MUTE.match(t)
+    if m:
+        return {"action": "unmute" if m.group("un") else "mute"}
+    m = _VOL_SET.match(t)
+    if m:
+        return {"action": "set", "amount": int(m.group("n"))}
+    for action, rx in (("up", _VOL_UP), ("down", _VOL_DOWN)):
+        m = rx.match(t)
+        if m:
+            return {"action": action, **({"amount": int(m.group("n"))} if m.group("n") else {})}
+    return None
+
+
 def by_rules(request: str) -> Route | None:
     """A route the rules are SURE of, or None."""
     text = " ".join(request.split())
     core = strip_polite(text)                 # the request without "can you ... please"
+    volume = parse_volume(text)
+    if volume:
+        return Route("VOLUME", "asks to change or read the volume", "rule", volume)
     if _STATUS.search(text) and not _PLAY.match(core):
         return Route("STATUS", "asks about the TV's state", "rule")
     if _SONG.search(core):

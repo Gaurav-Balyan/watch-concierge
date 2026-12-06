@@ -160,6 +160,88 @@ async def tv_status() -> dict:
             "dry_run_mode": config.DEVICE_DRY_RUN}
 
 
+# ---------------------------------------------------------------- Volume (Phase 10)
+
+VOLUME_TIMEOUT = 120          # seconds: it waits for a running play (the TV lock), then takes ~1 s
+
+
+def volume_target(action: str, amount: int, current: int, maximum: int, step: int) -> tuple[int, bool]:
+    """(new level, capped?) for up / down / set. Pure, so a test proves the safety rules:
+    never above `maximum`, "up" never lowers a level that is already higher, "down" never goes below 0."""
+    if action == "set":
+        return (maximum, True) if amount > maximum else (max(0, amount), False)
+    move = amount or step
+    if action == "up":
+        if current >= maximum:
+            return current, True
+        wanted = current + move
+        return (maximum, True) if wanted > maximum else (wanted, False)
+    return max(0, current - move), False                           # down
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
+async def set_volume(action: Literal["up", "down", "set", "mute", "unmute", "get"], amount: int = 0) -> dict:
+    """Change or read the TV's volume. It never switches the TV on: if the TV is off, it says so.
+
+    Args:
+        action: up / down (by `amount`, default a few steps), set (to `amount`), mute, unmute, or get (read only).
+        amount: Steps for up/down (1-20), or the level for set (0-100). Levels above the household maximum are
+            lowered to that maximum.
+    """
+    if action in ("up", "down") and not 0 <= amount <= 20:
+        raise ToolError("INVALID_INPUT: amount for up/down must be 1-20 steps. Retrying will fail again.")
+    if action == "set" and not 0 <= amount <= 100:
+        raise ToolError("INVALID_INPUT: a volume level is 0-100. Retrying will fail again.")
+    who = caller_name()
+    log.info("set_volume requested by %s: %s %s dry_run=%s", who, action, amount, config.DEVICE_DRY_RUN)
+    if config.DEVICE_DRY_RUN:
+        return {"status": "dry_run", "dry_run": True, "command_sent": False, "action": action, "amount": amount,
+                "max": config.VOLUME_MAX, "message": "Dry-run mode: no command was sent to the TV."}
+    try:
+        return await asyncio.wait_for(_volume(action, amount), VOLUME_TIMEOUT)
+    except tv.TVUnreachable as e:
+        raise ToolError(f"TV_OFF: {e}. The volume was not changed (the TV is not switched on for this).") from e
+    except (asyncio.TimeoutError, TimeoutError) as e:
+        raise ToolError("TIMEOUT: the TV did not answer in time. The volume may not have changed.") from e
+
+
+async def _volume(action: str, amount: int) -> dict:
+    async with _action_lock:                         # after a running play, never in the middle of one
+        with stdout_to_log():
+            try:
+                c = await asyncio.wait_for(tv.connect(), 8)
+            except Exception as e:  # noqa: BLE001
+                raise tv.TVUnreachable(f"the TV is not answering ({type(e).__name__})") from e
+            try:
+                state = tv.power_state(await c.get_power_state())
+                if state not in tv.ON_STATES:
+                    raise tv.TVUnreachable(f"the TV is in standby ({state})")
+                current = int(await c.get_volume() or 0)
+                muted = bool(await c.get_muted())
+                result = {"status": "done", "action": action, "previous": current, "volume": current,
+                          "muted": muted, "max": config.VOLUME_MAX, "capped": False}
+                if action == "get":
+                    return result
+                if action in ("mute", "unmute"):
+                    await c.set_mute(action == "mute")
+                    result["muted"] = action == "mute"
+                else:
+                    target, capped = volume_target(action, amount, current, config.VOLUME_MAX, config.VOLUME_STEP)
+                    if target != current:
+                        await c.set_volume(target)
+                    if muted and action in ("up", "set") and target > 0:
+                        await c.set_mute(False)              # "louder" while muted means: I want to hear it
+                        result["muted"] = False
+                    result.update(volume=target, capped=capped)
+                log.info("set_volume done: %s -> %s (muted %s, capped %s)", current, result["volume"],
+                         result["muted"], result["capped"])
+                return result
+            finally:
+                with contextlib.suppress(Exception):
+                    await c.disconnect()
+
+
 # ---------------------------------------------------------------- Action tool
 
 @mcp.tool(annotations=ToolAnnotations(
